@@ -48,31 +48,36 @@ juce::AudioProcessorValueTreeState::ParameterLayout TubeHarmonicsAudioProcessor:
                             return juce::String(juce::roundToInt(value * 100.0f)) + "%";
                         });
 
+    auto weightAttrs = juce::AudioParameterFloatAttributes()
+                           .withStringFromValueFunction([](float value, int) {
+                               return juce::String(juce::roundToInt(value * 100.0f));
+                           });
+
     auto dbAttrs = juce::AudioParameterFloatAttributes()
                        .withStringFromValueFunction([](float value, int) {
                            return juce::String(value, 1) + " dB";
                        });
 
-    // Default to calibrated hi-fi "300B Triode (SET)" preset (~4.5% THD)
+    // Default to calibrated hi-fi "300B - Single-Ended Triode" preset (~4.5% THD)
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{ ParamIDs::drive, 1 }, "Drive",
         juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.20f, pctAttrs));
 
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{ ParamIDs::h2, 1 }, "2nd Harmonic (Even)",
-        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.85f, pctAttrs));
+        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.85f, weightAttrs));
 
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{ ParamIDs::h3, 1 }, "3rd Harmonic (Odd)",
-        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.06f, pctAttrs));
+        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.06f, weightAttrs));
 
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{ ParamIDs::h4, 1 }, "4th Harmonic (Even)",
-        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.05f, pctAttrs));
+        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.05f, weightAttrs));
 
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{ ParamIDs::h5, 1 }, "5th Harmonic (Odd)",
-        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.00f, pctAttrs));
+        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.00f, weightAttrs));
 
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{ ParamIDs::mix, 1 }, "Mix",

@@ -89,11 +89,11 @@ public:
         const int specWidth = static_cast<int>(static_cast<float>(area.getWidth() - gap) * 0.60f);
         auto specBounds = area.removeFromLeft(specWidth);
 
-        // Place compact "Orders" toggle button right next to the THD% badge in the spectrum top bar
+        // Place compact "Split" toggle button right next to the THD% badge in the spectrum top bar
         auto topBar = specBounds.reduced(10, 4).removeFromTop(20);
         topBar.removeFromRight(94); // Leave room for THD% pill badge
         topBar.removeFromRight(6);
-        ordersToggle_.setBounds(topBar.removeFromRight(76));
+        ordersToggle_.setBounds(topBar.removeFromRight(64));
     }
 
     void paint(juce::Graphics& g) override {
@@ -223,6 +223,8 @@ private:
         auto plot = bounds.reduced(10.0f, 10.0f);
         plot.removeFromTop(18.0f);
         auto labelsRow = plot.removeFromBottom(14.0f);
+        auto dbAxisCol = plot.removeFromLeft(28.0f);
+        labelsRow.removeFromLeft(28.0f);
 
         // Log frequency grid: 50, 200, 1k, 5k, 15k Hz
         constexpr float minFreq = 25.0f;
@@ -248,12 +250,25 @@ private:
                        juce::Justification::centred, false);
         }
 
-        // Horizontal dB grid lines (-24, -48, -72 dB)
-        for (float db : { -24.0f, -48.0f, -72.0f }) {
+        // Horizontal dB grid lines + crisp logarithmic vertical axis labels (0, -24, -48, -72 dB)
+        const std::array<std::pair<float, const char*>, 4> dbTicks = {{
+            {   0.0f, "0dB" },
+            { -24.0f, "-24" },
+            { -48.0f, "-48" },
+            { -72.0f, "-72" }
+        }};
+        g.setFont(juce::Font(juce::FontOptions().withHeight(9.0f)));
+        for (const auto& [db, label] : dbTicks) {
             const float normY = (db - kMinDb) / (kMaxDb - kMinDb);
             const float y = plot.getBottom() - normY * plot.getHeight();
-            g.setColour(Palette::panelBorder.withAlpha(0.45f));
-            g.drawHorizontalLine(juce::roundToInt(y), plot.getX(), plot.getRight());
+            if (db < -1.0f) {
+                g.setColour(Palette::panelBorder.withAlpha(0.45f));
+                g.drawHorizontalLine(juce::roundToInt(y), plot.getX(), plot.getRight());
+            }
+            g.setColour(Palette::textMuted.withAlpha(0.82f));
+            g.drawText(label,
+                       juce::Rectangle<float>(dbAxisCol.getX(), y - 6.0f, dbAxisCol.getWidth() - 4.0f, 12.0f),
+                       juce::Justification::centredRight, false);
         }
 
         const double sr = std::max(22050.0, processor_.getHostSampleRate());
@@ -277,12 +292,12 @@ private:
             g.setColour(Palette::evenAmber);
             g.strokePath(strokePath, juce::PathStrokeType(1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
-            // Compact live H2..H5 contribution mini-bars in top-left overlay
+            // Compact live 2nd..5th contribution mini-bars in top-left overlay
             const std::array<std::pair<const char*, float>, 4> hBars = {{
-                { "H2", readout.h2Level / static_cast<float>(dsp::TubeHarmonicEngine::kMaxH2) },
-                { "H3", readout.h3Level / static_cast<float>(dsp::TubeHarmonicEngine::kMaxH3) },
-                { "H4", readout.h4Level / static_cast<float>(dsp::TubeHarmonicEngine::kMaxH4) },
-                { "H5", readout.h5Level / static_cast<float>(dsp::TubeHarmonicEngine::kMaxH5) }
+                { "2nd", readout.h2Level / static_cast<float>(dsp::TubeHarmonicEngine::kMaxH2) },
+                { "3rd", readout.h3Level / static_cast<float>(dsp::TubeHarmonicEngine::kMaxH3) },
+                { "4th", readout.h4Level / static_cast<float>(dsp::TubeHarmonicEngine::kMaxH4) },
+                { "5th", readout.h5Level / static_cast<float>(dsp::TubeHarmonicEngine::kMaxH5) }
             }};
             float bx = plot.getX() + 4.0f;
             const float by = plot.getY() + 2.0f;
@@ -290,7 +305,7 @@ private:
                 const bool isEven = (i % 2 == 0);
                 const auto col = isEven ? Palette::evenAmber : Palette::oddCopper;
                 const float level = juce::jlimit(0.0f, 1.0f, hBars[i].second);
-                const juce::Rectangle<float> barBox(bx, by, 28.0f, 22.0f);
+                const juce::Rectangle<float> barBox(bx, by, 32.0f, 22.0f);
 
                 g.setColour(Palette::panelBg.withAlpha(0.75f));
                 g.fillRoundedRectangle(barBox, 3.0f);
@@ -302,7 +317,7 @@ private:
                 g.setColour(col.withAlpha(0.95f));
                 g.setFont(juce::Font(juce::FontOptions().withHeight(9.5f).withStyle("Bold")));
                 g.drawText(hBars[i].first, barBox.withTrimmedBottom(5.5f), juce::Justification::centred, false);
-                bx += 32.0f;
+                bx += 36.0f;
             }
         } else {
             // Multi-Order Split View: 5 distinct color-coded live FFT lines (1st, 2nd, 3rd, 4th, 5th)
@@ -436,7 +451,7 @@ private:
     TubeHarmonicsAudioProcessor& processor_;
     juce::dsp::FFT fft_;
     juce::dsp::WindowingFunction<float> window_;
-    juce::ToggleButton ordersToggle_{ "Orders" };
+    juce::ToggleButton ordersToggle_{ "Split" };
 
     std::array<std::array<float, kFftSize>, kNumStreams> ringBuffers_{};
     int ringWritePos_ = 0;

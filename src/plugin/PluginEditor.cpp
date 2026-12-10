@@ -116,10 +116,10 @@ TubeHarmonicsAudioProcessorEditor::TubeHarmonicsAudioProcessorEditor(TubeHarmoni
     configureLabel(h4Title_, "4TH  EVEN", 11.0f, Palette::evenAmber, true);
     configureLabel(h5Title_, "5TH  ODD",  11.0f, Palette::oddCopper, true);
 
-    configureLabel(h2Value_, "85%", 12.0f, Palette::textPrimary, true);
-    configureLabel(h3Value_, "6%",  12.0f, Palette::textPrimary, true);
-    configureLabel(h4Value_, "5%",  12.0f, Palette::textPrimary, true);
-    configureLabel(h5Value_, "0%",  12.0f, Palette::textPrimary, true);
+    configureLabel(h2Value_, "85", 12.0f, Palette::textPrimary, true);
+    configureLabel(h3Value_, "6",  12.0f, Palette::textPrimary, true);
+    configureLabel(h4Value_, "5",  12.0f, Palette::textPrimary, true);
+    configureLabel(h5Value_, "0",  12.0f, Palette::textPrimary, true);
 
     for (auto* lbl : { &h2Title_, &h3Title_, &h4Title_, &h5Title_,
                        &h2Value_, &h3Value_, &h4Value_, &h5Value_ }) {
@@ -214,11 +214,11 @@ void TubeHarmonicsAudioProcessorEditor::timerCallback() {
         tubeVisual_.setTubeModelFromPresetIndex(currentPreset);
     }
 
-    // Update live numeric readouts
-    h2Value_.setText(juce::String(juce::roundToInt(p.h2 * 100.0f)) + "%", juce::dontSendNotification);
-    h3Value_.setText(juce::String(juce::roundToInt(p.h3 * 100.0f)) + "%", juce::dontSendNotification);
-    h4Value_.setText(juce::String(juce::roundToInt(p.h4 * 100.0f)) + "%", juce::dontSendNotification);
-    h5Value_.setText(juce::String(juce::roundToInt(p.h5 * 100.0f)) + "%", juce::dontSendNotification);
+    // Update live numeric readouts (harmonic order sliders use unitless 0-100 weight scale)
+    h2Value_.setText(juce::String(juce::roundToInt(p.h2 * 100.0f)), juce::dontSendNotification);
+    h3Value_.setText(juce::String(juce::roundToInt(p.h3 * 100.0f)), juce::dontSendNotification);
+    h4Value_.setText(juce::String(juce::roundToInt(p.h4 * 100.0f)), juce::dontSendNotification);
+    h5Value_.setText(juce::String(juce::roundToInt(p.h5 * 100.0f)), juce::dontSendNotification);
 
     driveValue_.setText(juce::String(juce::roundToInt(p.drive * 100.0f)) + "%", juce::dontSendNotification);
     warmthValue_.setText(p.tubeEqEnabled ? (juce::String(juce::roundToInt(p.warmth * 100.0f)) + "%") : "OFF",
