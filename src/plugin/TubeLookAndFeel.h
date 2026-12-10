@@ -241,9 +241,9 @@ public:
         g.fillEllipse(dotX - dotR, dotY - dotR, dotR * 2.0f, dotR * 2.0f);
 
         g.setColour(isOn ? Palette::textPrimary : Palette::textMuted);
-        g.setFont(juce::Font(juce::FontOptions().withHeight(compact ? 10.5f : 12.0f).withStyle("Bold")));
+        g.setFont(juce::Font(juce::FontOptions().withHeight(compact ? 10.5f : 11.5f).withStyle("Bold")));
         g.drawText(button.getButtonText(),
-                   pillBounds.withTrimmedLeft(compact ? 15.0f : 19.0f).withTrimmedRight(5.0f),
+                   pillBounds.withTrimmedLeft(compact ? 15.0f : 18.0f).withTrimmedRight(4.0f),
                    juce::Justification::centred, false);
     }
 

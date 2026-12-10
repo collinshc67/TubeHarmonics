@@ -446,12 +446,12 @@ void TubeHarmonicsAudioProcessorEditor::resized() {
     tubeIconArea_ = header.removeFromLeft(38);
     header.removeFromLeft(228); // Brand title & Lokalia Audio subtitle
 
-    auto utilityPills = header.removeFromRight(246);
-    oversampleButton_.setBounds(utilityPills.removeFromLeft(74).reduced(2, 6));
-    utilityPills.removeFromLeft(5);
-    tubeEqButton_.setBounds(utilityPills.removeFromLeft(80).reduced(2, 6));
-    utilityPills.removeFromLeft(5);
-    autoGainButton_.setBounds(utilityPills.removeFromLeft(82).reduced(2, 6));
+    auto utilityPills = header.removeFromRight(252);
+    oversampleButton_.setBounds(utilityPills.removeFromLeft(70).reduced(2, 6));
+    utilityPills.removeFromLeft(4);
+    tubeEqButton_.setBounds(utilityPills.removeFromLeft(78).reduced(2, 6));
+    utilityPills.removeFromLeft(4);
+    autoGainButton_.setBounds(utilityPills.removeFromLeft(96).reduced(2, 6));
 
     header.removeFromRight(10);
 
