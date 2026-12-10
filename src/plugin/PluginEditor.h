@@ -6,6 +6,7 @@
 #include "PluginProcessor.h"
 #include "SpectrumAndCurveDisplay.h"
 #include "TubeLookAndFeel.h"
+#include "TubeVisualComponent.h"
 
 #include <memory>
 
@@ -39,6 +40,10 @@ private:
 
     // Live spectrum & transfer curve visualizer
     SpectrumAndCurveDisplay visualizer_;
+
+    // Illuminated vacuum-tube showcase (changes model per preset, reacts to settings & audio)
+    TubeVisualComponent tubeVisual_;
+    int lastPresetIndex_ = -1;
 
     // Harmonic order vertical sliders (H2, H3, H4, H5)
     juce::Slider h2Slider_;

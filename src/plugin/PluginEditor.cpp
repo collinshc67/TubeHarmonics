@@ -63,11 +63,15 @@ TubeHarmonicsAudioProcessorEditor::TubeHarmonicsAudioProcessorEditor(TubeHarmoni
     for (int i = 0; i < static_cast<int>(presets.size()); ++i) {
         presetBox_.addItem(presets[static_cast<std::size_t>(i)].name, i + 1);
     }
-    presetBox_.setSelectedId(processor_.getCurrentProgram() + 1, juce::dontSendNotification);
+    const int initialPreset = processor_.getCurrentProgram();
+    lastPresetIndex_ = initialPreset;
+    presetBox_.setSelectedId(initialPreset + 1, juce::dontSendNotification);
     presetBox_.onChange = [this] {
         const int idx = presetBox_.getSelectedId() - 1;
         if (idx >= 0) {
+            lastPresetIndex_ = idx;
             processor_.applyPreset(idx);
+            tubeVisual_.setTubeModelFromPresetIndex(idx);
         }
     };
     addAndMakeVisible(presetBox_);
@@ -78,8 +82,20 @@ TubeHarmonicsAudioProcessorEditor::TubeHarmonicsAudioProcessorEditor(TubeHarmoni
     addAndMakeVisible(tubeEqButton_);
     addAndMakeVisible(autoGainButton_);
 
-    // Live visualizer
+    // Live visualizer & interactive glowing vacuum-tube showcase
     addAndMakeVisible(visualizer_);
+    tubeVisual_.setTubeModelFromPresetIndex(initialPreset);
+    tubeVisual_.onClicked = [this] {
+        const int numPresets = processor_.getNumPrograms();
+        if (numPresets > 0) {
+            const int nextIdx = (processor_.getCurrentProgram() + 1) % numPresets;
+            lastPresetIndex_ = nextIdx;
+            presetBox_.setSelectedId(nextIdx + 1, juce::dontSendNotification);
+            processor_.applyPreset(nextIdx);
+            tubeVisual_.setTubeModelFromPresetIndex(nextIdx);
+        }
+    };
+    addAndMakeVisible(tubeVisual_);
 
     // Harmonic order vertical faders
     configureHarmonicFader(h2Slider_, Palette::evenAmber);
@@ -159,8 +175,8 @@ TubeHarmonicsAudioProcessorEditor::TubeHarmonicsAudioProcessorEditor(TubeHarmoni
     tubeEqAttach_     = std::make_unique<ButtonAttachment>(apvts, ParamIDs::tubeEq, tubeEqButton_);
     autoGainAttach_   = std::make_unique<ButtonAttachment>(apvts, ParamIDs::autoGain, autoGainButton_);
 
-    // Clean size tailored for SoundSource, eqMac Pro, and DAW plugin windows
-    setSize(800, 520);
+    // Spacious window tailored for SoundSource, eqMac Pro, and DAWs with full tube showcase
+    setSize(840, 540);
     startTimerHz(30);
 }
 
@@ -186,6 +202,14 @@ void TubeHarmonicsAudioProcessorEditor::setHarmonicWeights(float h2, float h3, f
 
 void TubeHarmonicsAudioProcessorEditor::timerCallback() {
     const auto p = processor_.getCurrentTubeParameters();
+
+    // Keep dropdown & tube visual synced if the host switched presets externally
+    const int currentPreset = processor_.getCurrentProgram();
+    if (currentPreset != lastPresetIndex_) {
+        lastPresetIndex_ = currentPreset;
+        presetBox_.setSelectedId(currentPreset + 1, juce::dontSendNotification);
+        tubeVisual_.setTubeModelFromPresetIndex(currentPreset);
+    }
 
     // Update live numeric readouts
     h2Value_.setText(juce::String(juce::roundToInt(p.h2 * 100.0f)) + "%", juce::dontSendNotification);
@@ -214,7 +238,8 @@ void TubeHarmonicsAudioProcessorEditor::timerCallback() {
                                  : juce::jlimit(0.18f, 1.0f, 0.25f + 0.45f * p.drive + 0.45f * audioEnergy);
     tubeGlow_ += 0.18f * (targetGlow - tubeGlow_);
 
-    // Update FFT spectrum & transfer curve display
+    // Update interactive glowing tube showcase and FFT spectrum / transfer curve
+    tubeVisual_.updateState(p, audioEnergy);
     visualizer_.updateFromAudio();
 
     // Repaint filament glow and stereo meters
@@ -365,21 +390,24 @@ void TubeHarmonicsAudioProcessorEditor::resized() {
 
     area.removeFromTop(10);
 
-    // 2. Live Spectrum + Transfer Curve Visualizer (152 px)
-    visualizer_.setBounds(area.removeFromTop(152));
+    // 2. Live Spectrum + Transfer Curve Visualizer (150 px)
+    visualizer_.setBounds(area.removeFromTop(150));
     area.removeFromTop(10);
 
-    // 3. Harmonic Order Mixer Panel (164 px)
-    harmonicPanelArea_ = area.removeFromTop(164);
+    // 3. Vacuum Tube Showcase (left) + Harmonic Order Mixer Panel (right), 184 px tall
+    auto midRow = area.removeFromTop(184);
+    tubeVisual_.setBounds(midRow.removeFromLeft(164));
+    midRow.removeFromLeft(10);
+    harmonicPanelArea_ = midRow;
     {
         auto inner = harmonicPanelArea_.reduced(14, 10);
         inner.removeFromTop(20); // Section title space
 
         // Right-hand quick harmonic macro buttons
         auto macroCol = inner.removeFromRight(104);
-        macroCol.removeFromTop(6);
-        const int btnH = 26;
-        const int btnGap = 5;
+        macroCol.removeFromTop(12);
+        const int btnH = 28;
+        const int btnGap = 6;
         evenOnlyBtn_.setBounds(macroCol.removeFromTop(btnH));
         macroCol.removeFromTop(btnGap);
         oddOnlyBtn_.setBounds(macroCol.removeFromTop(btnH));

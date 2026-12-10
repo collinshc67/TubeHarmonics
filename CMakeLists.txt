@@ -95,6 +95,7 @@ target_sources(TubeHarmonics PRIVATE
     src/plugin/PluginEditor.cpp
     src/plugin/TubeLookAndFeel.h
     src/plugin/SpectrumAndCurveDisplay.h
+    src/plugin/TubeVisualComponent.h
 )
 
 target_compile_definitions(TubeHarmonics PUBLIC
