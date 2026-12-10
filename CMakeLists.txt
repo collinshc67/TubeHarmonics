@@ -73,15 +73,15 @@ else()
 endif()
 
 juce_add_plugin(TubeHarmonics
-    COMPANY_NAME "Antigravity Audio"
-    BUNDLE_ID "com.antigravity.tubeharmonics"
+    COMPANY_NAME "Lokalia Audio"
+    BUNDLE_ID "com.lokalia.tubeharmonics"
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
     NEEDS_MIDI_OUTPUT FALSE
     IS_MIDI_EFFECT FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
     COPY_PLUGIN_AFTER_BUILD ${TUBEHARMONICS_COPY_PLUGIN}
-    PLUGIN_MANUFACTURER_CODE Agty
+    PLUGIN_MANUFACTURER_CODE Lkla
     PLUGIN_CODE Tbhx
     FORMATS ${TUBEHARMONICS_FORMATS}
     PRODUCT_NAME "TubeHarmonics"

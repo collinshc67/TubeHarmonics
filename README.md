@@ -52,7 +52,7 @@ What this script does automatically:
 2. Compiles a Universal Binary (`arm64` + `x86_64`) for **Audio Unit (`.component`)**, **VST3**, and **Standalone**.
 3. Runs the C++ DSP & FFT spectral verification test suite (`TubeHarmonicsTests`).
 4. Installs `TubeHarmonics.component` to `~/Library/Audio/Plug-Ins/Components/` and ad-hoc signs it.
-5. Refreshes `AudioComponentRegistrar` and validates the Audio Unit with `auval -v aufx Tbhx Agty`.
+5. Refreshes `AudioComponentRegistrar` and validates the Audio Unit with `auval -v aufx Tbhx Lkla`.
 
 > **Tip (GitHub Actions):** If you push this folder to a GitHub repository, the included workflow at `.github/workflows/build-macos.yml` will automatically compile and package `TubeHarmonics-macOS-Universal.zip` on a macOS runner for you.
 
@@ -62,7 +62,7 @@ What this script does automatically:
 
 ### SoundSource (Rogue Amoeba)
 1. Quit and reopen **SoundSource** after installing so macOS refreshes its AU list.
-2. Under **System Output** (or any individual app), click **Add Effect** → **Audio Unit Effects** → **Antigravity Audio** → **TubeHarmonics**.
+2. Under **System Output** (or any individual app), click **Add Effect** → **Audio Unit Effects** → **Lokalia Audio** → **TubeHarmonics**.
 3. Click the plugin row to open the custom vacuum-tube UI and tweak Drive, H2–H5, Warmth, or choose a preset.
 
 ### eqMac (eqMac Pro)

@@ -44,7 +44,7 @@ jobs:
           codesign --force --deep --sign - "$AU_PATH"
           killall -9 AudioComponentRegistrar 2>/dev/null || true
           sleep 2
-          auval -v aufx Tbhx Agty
+          auval -v aufx Tbhx Lkla
 
       - name: Package Plugins
         run: |

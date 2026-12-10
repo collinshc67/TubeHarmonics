@@ -33,7 +33,7 @@ private:
 
     // Header controls
     juce::ComboBox presetBox_;
-    juce::ToggleButton bypassButton_{ "Bypass" };
+    juce::ToggleButton powerButton_{ "POWER" };
     juce::ToggleButton oversampleButton_{ "4x OS" };
     juce::ToggleButton tubeEqButton_{ "Tube EQ" };
     juce::ToggleButton autoGainButton_{ "Auto-Gain" };
@@ -87,7 +87,7 @@ private:
     std::unique_ptr<SliderAttachment> mixAttach_;
     std::unique_ptr<SliderAttachment> outputAttach_;
 
-    std::unique_ptr<ButtonAttachment> bypassAttach_;
+    std::unique_ptr<ButtonAttachment> powerAttach_;
     std::unique_ptr<ButtonAttachment> oversampleAttach_;
     std::unique_ptr<ButtonAttachment> tubeEqAttach_;
     std::unique_ptr<ButtonAttachment> autoGainAttach_;

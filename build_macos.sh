@@ -40,8 +40,8 @@ echo "==> Refreshing macOS Audio Unit registry..."
 killall -9 AudioComponentRegistrar 2>/dev/null || true
 
 if command -v auval >/dev/null 2>&1; then
-    echo "==> Validating Audio Unit with Apple auval (aufx Tbhx Agty)..."
-    auval -v aufx Tbhx Agty
+    echo "==> Validating Audio Unit with Apple auval (aufx Tbhx Lkla)..."
+    auval -v aufx Tbhx Lkla
 fi
 
 echo ""
@@ -49,5 +49,5 @@ echo "Done! Installed Audio Unit at:"
 echo "  ${AU_PATH}"
 echo ""
 echo "Next steps:"
-echo "  - SoundSource: Click '+ Add Effect' -> 'Audio Unit Effects' -> 'Antigravity Audio' -> 'TubeHarmonics'"
+echo "  - SoundSource: Click '+ Add Effect' -> 'Audio Unit Effects' -> 'Lokalia Audio' -> 'TubeHarmonics'"
 echo "  - eqMac Pro:   Open the Audio Unit panel -> '+' -> select 'TubeHarmonics'"

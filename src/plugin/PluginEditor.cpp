@@ -76,8 +76,11 @@ TubeHarmonicsAudioProcessorEditor::TubeHarmonicsAudioProcessorEditor(TubeHarmoni
     };
     addAndMakeVisible(presetBox_);
 
-    // Header toggles
-    addAndMakeVisible(bypassButton_);
+    // Header toggles (tactile master Power switch + utility pills)
+    powerButton_.setComponentID("powerSwitch");
+    powerButton_.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    powerButton_.setTooltip("Master Power: turns off vacuum tube and bypasses all processing");
+    addAndMakeVisible(powerButton_);
     addAndMakeVisible(oversampleButton_);
     addAndMakeVisible(tubeEqButton_);
     addAndMakeVisible(autoGainButton_);
@@ -114,9 +117,9 @@ TubeHarmonicsAudioProcessorEditor::TubeHarmonicsAudioProcessorEditor(TubeHarmoni
     configureLabel(h5Title_, "5TH  ODD",  11.0f, Palette::oddCopper, true);
 
     configureLabel(h2Value_, "85%", 12.0f, Palette::textPrimary, true);
-    configureLabel(h3Value_, "18%", 12.0f, Palette::textPrimary, true);
-    configureLabel(h4Value_, "10%", 12.0f, Palette::textPrimary, true);
-    configureLabel(h5Value_, "2%",  12.0f, Palette::textPrimary, true);
+    configureLabel(h3Value_, "6%",  12.0f, Palette::textPrimary, true);
+    configureLabel(h4Value_, "5%",  12.0f, Palette::textPrimary, true);
+    configureLabel(h5Value_, "0%",  12.0f, Palette::textPrimary, true);
 
     for (auto* lbl : { &h2Title_, &h3Title_, &h4Title_, &h5Title_,
                        &h2Value_, &h3Value_, &h4Value_, &h5Value_ }) {
@@ -124,9 +127,9 @@ TubeHarmonicsAudioProcessorEditor::TubeHarmonicsAudioProcessorEditor(TubeHarmoni
     }
 
     // Quick harmonic macro buttons
-    evenOnlyBtn_.onClick  = [this] { setHarmonicWeights(0.95f, 0.00f, 0.30f, 0.00f); };
-    oddOnlyBtn_.onClick   = [this] { setHarmonicWeights(0.00f, 0.95f, 0.00f, 0.35f); };
-    balancedBtn_.onClick  = [this] { setHarmonicWeights(0.65f, 0.55f, 0.20f, 0.15f); };
+    evenOnlyBtn_.onClick  = [this] { setHarmonicWeights(0.95f, 0.00f, 0.20f, 0.00f); };
+    oddOnlyBtn_.onClick   = [this] { setHarmonicWeights(0.00f, 0.90f, 0.00f, 0.25f); };
+    balancedBtn_.onClick  = [this] { setHarmonicWeights(0.60f, 0.45f, 0.15f, 0.10f); };
     clearHarmBtn_.onClick = [this] { setHarmonicWeights(0.00f, 0.00f, 0.00f, 0.00f); };
 
     for (auto* btn : { &evenOnlyBtn_, &oddOnlyBtn_, &balancedBtn_, &clearHarmBtn_ }) {
@@ -135,8 +138,8 @@ TubeHarmonicsAudioProcessorEditor::TubeHarmonicsAudioProcessorEditor(TubeHarmoni
     }
 
     // Master stage rotary knobs
-    configureRotaryKnob(driveSlider_,  Palette::oddCopper, 0.50);
-    configureRotaryKnob(warmthSlider_, Palette::evenAmber, 0.50);
+    configureRotaryKnob(driveSlider_,  Palette::oddCopper, 0.20);
+    configureRotaryKnob(warmthSlider_, Palette::evenAmber, 0.35);
     configureRotaryKnob(mixSlider_,    Palette::evenAmber, 1.00);
     configureRotaryKnob(outputSlider_, Palette::textPrimary, 0.0);
 
@@ -150,8 +153,8 @@ TubeHarmonicsAudioProcessorEditor::TubeHarmonicsAudioProcessorEditor(TubeHarmoni
     configureLabel(mixTitle_,    "MIX",     11.0f, Palette::textMuted, true);
     configureLabel(outputTitle_, "OUTPUT",  11.0f, Palette::textMuted, true);
 
-    configureLabel(driveValue_,  "50%",     11.5f, Palette::textPrimary, true);
-    configureLabel(warmthValue_, "50%",     11.5f, Palette::textPrimary, true);
+    configureLabel(driveValue_,  "20%",     11.5f, Palette::textPrimary, true);
+    configureLabel(warmthValue_, "35%",     11.5f, Palette::textPrimary, true);
     configureLabel(mixValue_,    "100%",    11.5f, Palette::textPrimary, true);
     configureLabel(outputValue_, "0.0 dB",  11.5f, Palette::textPrimary, true);
 
@@ -170,7 +173,7 @@ TubeHarmonicsAudioProcessorEditor::TubeHarmonicsAudioProcessorEditor(TubeHarmoni
     warmthAttach_     = std::make_unique<SliderAttachment>(apvts, ParamIDs::warmth, warmthSlider_);
     mixAttach_        = std::make_unique<SliderAttachment>(apvts, ParamIDs::mix, mixSlider_);
     outputAttach_     = std::make_unique<SliderAttachment>(apvts, ParamIDs::outputGain, outputSlider_);
-    bypassAttach_     = std::make_unique<ButtonAttachment>(apvts, ParamIDs::bypass, bypassButton_);
+    powerAttach_      = std::make_unique<ButtonAttachment>(apvts, ParamIDs::power, powerButton_);
     oversampleAttach_ = std::make_unique<ButtonAttachment>(apvts, ParamIDs::oversample4x, oversampleButton_);
     tubeEqAttach_     = std::make_unique<ButtonAttachment>(apvts, ParamIDs::tubeEq, tubeEqButton_);
     autoGainAttach_   = std::make_unique<ButtonAttachment>(apvts, ParamIDs::autoGain, autoGainButton_);
@@ -234,9 +237,12 @@ void TubeHarmonicsAudioProcessorEditor::timerCallback() {
 
     const float audioEnergy = std::max(dispOutL_, dispOutR_);
     const float targetGlow = p.bypassed
-                                 ? 0.05f
-                                 : juce::jlimit(0.18f, 1.0f, 0.25f + 0.45f * p.drive + 0.45f * audioEnergy);
+                                 ? 0.0f
+                                 : juce::jlimit(0.24f, 1.0f, 0.30f + 0.45f * std::pow(p.drive, 0.6f) + 0.35f * audioEnergy);
     tubeGlow_ += 0.18f * (targetGlow - tubeGlow_);
+    if (p.bypassed && tubeGlow_ < 0.005f) {
+        tubeGlow_ = 0.0f;
+    }
 
     // Update interactive photorealistic glowing tube showcase and FFT spectrum / transfer curve
     tubeVisual_.updateState(p, audioEnergy);
@@ -251,22 +257,28 @@ void TubeHarmonicsAudioProcessorEditor::drawVacuumTubeGlow(juce::Graphics& g,
     const auto c = bounds.getCentre();
     const float r = std::min(bounds.getWidth(), bounds.getHeight()) * 0.46f;
 
-    // Warm radial filament bloom
-    juce::ColourGradient bloom(Palette::evenAmber.withAlpha(0.55f * tubeGlow_), c.x, c.y,
-                               Palette::oddCopper.withAlpha(0.0f), c.x + r * 1.4f, c.y + r * 1.4f, true);
-    g.setGradientFill(bloom);
-    g.fillEllipse(c.x - r * 1.35f, c.y - r * 1.35f, r * 2.7f, r * 2.7f);
+    // Warm radial filament bloom (completely dark when Power is OFF)
+    if (tubeGlow_ > 0.01f) {
+        juce::ColourGradient bloom(Palette::evenAmber.withAlpha(0.55f * tubeGlow_), c.x, c.y,
+                                   Palette::oddCopper.withAlpha(0.0f), c.x + r * 1.4f, c.y + r * 1.4f, true);
+        g.setGradientFill(bloom);
+        g.fillEllipse(c.x - r * 1.35f, c.y - r * 1.35f, r * 2.7f, r * 2.7f);
+    }
 
     // Glass vacuum tube silhouette
     const juce::Rectangle<float> glass(c.x - r * 0.52f, c.y - r * 0.85f, r * 1.04f, r * 1.55f);
     g.setColour(juce::Colour(0xff23202a));
     g.fillRoundedRectangle(glass, r * 0.48f);
-    g.setColour(Palette::evenAmber.withAlpha(0.5f + 0.4f * tubeGlow_));
+    g.setColour(tubeGlow_ > 0.01f
+                    ? Palette::evenAmber.withAlpha(0.45f + 0.45f * tubeGlow_)
+                    : Palette::panelBorder.brighter(0.15f));
     g.drawRoundedRectangle(glass, r * 0.48f, 1.3f);
 
-    // Glowing tungsten cathode heater core
+    // Tungsten cathode heater core (dim dark metal when Power is OFF)
     const juce::Rectangle<float> filament(c.x - r * 0.16f, c.y - r * 0.35f, r * 0.32f, r * 0.72f);
-    g.setColour(Palette::evenAmber.brighter(0.35f).withAlpha(0.65f + 0.35f * tubeGlow_));
+    g.setColour(tubeGlow_ > 0.01f
+                    ? Palette::evenAmber.brighter(0.35f).withAlpha(0.45f + 0.55f * tubeGlow_)
+                    : juce::Colour(0xff34303d));
     g.fillRoundedRectangle(filament, 2.5f);
 
     // Tube socket base
@@ -348,7 +360,7 @@ void TubeHarmonicsAudioProcessorEditor::paint(juce::Graphics& g) {
 
     g.setColour(Palette::evenAmber.withAlpha(0.85f));
     g.setFont(juce::Font(juce::FontOptions().withHeight(9.5f).withStyle("Bold")));
-    g.drawText("VACUUM TUBE HARMONIC EMULATOR", 56, 31, 220, 14, juce::Justification::left, false);
+    g.drawText("LOKALIA AUDIO  •  VACUUM TUBE EMULATOR", 56, 31, 236, 14, juce::Justification::left, false);
 
     // Harmonic Order Mixer panel card (catches warm grazing light from the tube on its left side!)
     {
@@ -424,21 +436,23 @@ void TubeHarmonicsAudioProcessorEditor::paint(juce::Graphics& g) {
 void TubeHarmonicsAudioProcessorEditor::resized() {
     auto area = getLocalBounds().reduced(14, 10);
 
-    // 1. Header row (44 px)
+    // 1. Header row (42 px): [Icon + Brand] ... [Tactile POWER] [Tube Preset Dropdown] [4x OS | Tube EQ | Auto-Gain]
     auto header = area.removeFromTop(42);
     tubeIconArea_ = header.removeFromLeft(38);
-    header.removeFromLeft(200); // Title & subtitle space
+    header.removeFromLeft(228); // Brand title & Lokalia Audio subtitle
 
-    auto toggleRight = header.removeFromRight(322);
-    bypassButton_.setBounds(toggleRight.removeFromLeft(74).reduced(2, 6));
-    toggleRight.removeFromLeft(5);
-    oversampleButton_.setBounds(toggleRight.removeFromLeft(72).reduced(2, 6));
-    toggleRight.removeFromLeft(5);
-    tubeEqButton_.setBounds(toggleRight.removeFromLeft(80).reduced(2, 6));
-    toggleRight.removeFromLeft(5);
-    autoGainButton_.setBounds(toggleRight.removeFromLeft(81).reduced(2, 6));
+    auto utilityPills = header.removeFromRight(246);
+    oversampleButton_.setBounds(utilityPills.removeFromLeft(74).reduced(2, 6));
+    utilityPills.removeFromLeft(5);
+    tubeEqButton_.setBounds(utilityPills.removeFromLeft(80).reduced(2, 6));
+    utilityPills.removeFromLeft(5);
+    autoGainButton_.setBounds(utilityPills.removeFromLeft(82).reduced(2, 6));
 
-    header.removeFromRight(8);
+    header.removeFromRight(10);
+
+    // Tactile master POWER switch sits directly to the left of the tube preset selector dropdown
+    powerButton_.setBounds(header.removeFromLeft(86).reduced(0, 4));
+    header.removeFromLeft(8);
     presetBox_.setBounds(header.reduced(0, 6));
 
     area.removeFromTop(10);

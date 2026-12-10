@@ -65,18 +65,24 @@ public:
 
         float targetBrightness = 0.0f;
         if (!params.bypassed) {
-            const float activeMix = 0.12f + 0.88f * params.mix;
-            const float driveContribution = 0.10f + 0.62f * params.drive;
-            const float harmContribution  = 0.34f * totalHarm * (0.28f + 0.72f * params.drive);
-            const float warmthBoost       = params.tubeEqEnabled ? (0.09f * params.warmth) : 0.0f;
-            const float signalPulse       = 0.24f * juce::jlimit(0.0f, 1.0f, audioLevel) * (0.35f + 0.65f * params.drive);
-            targetBrightness = juce::jlimit(0.04f, 1.15f,
+            const float activeMix = 0.16f + 0.84f * params.mix;
+            // Nonlinear perceptual curve so hi-fi 15-25% Drive has a warm, inviting tungsten glow,
+            // while cranking Drive toward 100% blazes dramatically brighter!
+            const float driveVis = std::pow(juce::jlimit(0.0f, 1.0f, params.drive), 0.55f);
+            const float driveContribution = 0.22f + 0.52f * driveVis;
+            const float harmContribution  = 0.28f * totalHarm * (0.45f + 0.55f * driveVis);
+            const float warmthBoost       = params.tubeEqEnabled ? (0.07f * params.warmth) : 0.0f;
+            const float signalPulse       = 0.22f * juce::jlimit(0.0f, 1.0f, audioLevel) * (0.45f + 0.55f * driveVis);
+            targetBrightness = juce::jlimit(0.10f, 1.15f,
                                             (driveContribution + harmContribution + warmthBoost + signalPulse) * activeMix);
         }
 
-        // Smooth tungsten thermal inertia (heats up promptly, cools smoothly like real glowing filament)
-        const float rate = (targetBrightness > brightness_) ? 0.20f : 0.10f;
+        // Smooth tungsten thermal inertia (heats up promptly, cools completely to 0 when Power is OFF)
+        const float rate = (targetBrightness > brightness_) ? 0.20f : 0.14f;
         brightness_ += rate * (targetBrightness - brightness_);
+        if (params.bypassed && brightness_ < 0.005f) {
+            brightness_ = 0.0f;
+        }
         oddBias_    += 0.18f * (oddRatio - oddBias_);
         bypassed_    = params.bypassed;
         phase_      += 0.085f;
@@ -259,10 +265,10 @@ public:
 
             g.setOpacity(1.0f);
 
-            // Top standby/live micro-caption
+            // Top power/live micro-caption
             g.setColour(bypassed_ ? Palette::textMuted.withAlpha(0.55f) : glowCol.withAlpha(0.85f));
             g.setFont(juce::Font(juce::FontOptions().withHeight(9.5f).withStyle("Bold")));
-            g.drawText(bypassed_ ? "STANDBY" : "VACUUM TUBE", topLabelArea, juce::Justification::centred, false);
+            g.drawText(bypassed_ ? "POWER OFF" : "VACUUM TUBE", topLabelArea, juce::Justification::centred, false);
 
             // Model nameplate engraved cleanly on the dark brushed-metal deck
             auto plateArea = deckArea.reduced(8.0f, 4.0f);

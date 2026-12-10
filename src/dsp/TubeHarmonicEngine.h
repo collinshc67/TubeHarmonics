@@ -12,18 +12,18 @@
 namespace tubeharmonics::dsp {
 
 struct TubeParameters {
-    float drive = 0.50f;          // 0.0 .. 1.0 (overall harmonic distortion amount)
+    float drive = 0.20f;          // 0.0 .. 1.0 (overall harmonic distortion amount)
     float h2 = 0.85f;             // 0.0 .. 1.0 (2nd order harmonic - warm even triode)
-    float h3 = 0.18f;             // 0.0 .. 1.0 (3rd order harmonic - punchy odd pentode)
-    float h4 = 0.10f;             // 0.0 .. 1.0 (4th order harmonic - upper even shimmer)
-    float h5 = 0.02f;             // 0.0 .. 1.0 (5th order harmonic - crisp odd edge)
+    float h3 = 0.06f;             // 0.0 .. 1.0 (3rd order harmonic - punchy odd pentode)
+    float h4 = 0.05f;             // 0.0 .. 1.0 (4th order harmonic - upper even shimmer)
+    float h5 = 0.00f;             // 0.0 .. 1.0 (5th order harmonic - crisp odd edge)
     float mix = 1.0f;             // 0.0 .. 1.0 (dry/wet blend)
     float outputGainDb = 0.0f;    // -12.0 .. +12.0 dB
-    float warmth = 0.50f;         // 0.0 .. 1.0 (optional tube EQ voicing amount)
+    float warmth = 0.35f;         // 0.0 .. 1.0 (optional tube EQ voicing amount)
     bool tubeEqEnabled = true;    // Toggle tube transformer warmth + treble roll-off
     bool autoGainEnabled = true;  // Toggle Parseval RMS auto-gain compensation
     bool oversampling4x = true;   // Toggle 4x anti-aliasing oversampling
-    bool bypassed = false;        // Click-free A/B bypass
+    bool bypassed = false;        // True when master Power switch is OFF
 };
 
 struct TubePreset {

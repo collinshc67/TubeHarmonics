@@ -65,8 +65,9 @@ void TubeHarmonicEngine::setParameters(const TubeParameters& params) noexcept {
 void TubeHarmonicEngine::computeHarmonicWeights(const TubeParameters& params,
                                                 double& k2, double& k3, double& k4, double& k5) noexcept {
     const double drive = std::clamp(static_cast<double>(params.drive), 0.0, 1.0);
-    // Responsive musical drive curve: gentle resolution at low Drive, unmistakable saturation above 40%
-    const double driveCurve = drive * (0.40 + 0.60 * drive);
+    // Smooth logarithmic-feel drive taper: fine hi-fi control (0.5-6% THD) in 0-35%,
+    // bold vintage saturation in 40-70%, heavy overdrive up to 75% H2 at 100% Drive.
+    const double driveCurve = std::pow(drive, 1.65);
 
     k2 = driveCurve * static_cast<double>(params.h2) * kMaxH2;
     k3 = driveCurve * static_cast<double>(params.h3) * kMaxH3;
@@ -366,38 +367,38 @@ const std::vector<TubePreset>& TubeHarmonicEngine::getFactoryPresets() {
     static const std::vector<TubePreset> presets = {
         {
             "300B Triode (SET)",
-            "Classic Single-Ended Triode: lush dominant 2nd harmonic warmth",
-            TubeParameters{ 0.50f, 0.85f, 0.18f, 0.10f, 0.02f, 1.0f, 0.0f, 0.50f, true, true, true, false }
+            "Classic Single-Ended Triode: silky 2nd-harmonic warmth (~4.5% THD)",
+            TubeParameters{ 0.20f, 0.85f, 0.06f, 0.05f, 0.00f, 1.0f, 0.0f, 0.35f, true, true, true, false }
         },
         {
             "EL34 Pentode",
-            "British pentode richness: balanced 2nd & 3rd with crisp upper presence",
-            TubeParameters{ 0.58f, 0.42f, 0.76f, 0.22f, 0.28f, 1.0f, 0.0f, 0.40f, true, true, true, false }
+            "British pentode richness: balanced 2nd & 3rd presence (~5.1% THD)",
+            TubeParameters{ 0.23f, 0.45f, 0.70f, 0.15f, 0.10f, 1.0f, 0.0f, 0.30f, true, true, true, false }
         },
         {
             "KT88 Push-Pull",
-            "Symmetrical Class-AB push-pull power amp: punchy odd harmonics",
-            TubeParameters{ 0.55f, 0.10f, 0.85f, 0.05f, 0.38f, 1.0f, 0.0f, 0.30f, true, true, true, false }
+            "Symmetrical Class-AB push-pull power amp: tight odd harmonics (~4.4% THD)",
+            TubeParameters{ 0.22f, 0.08f, 0.80f, 0.04f, 0.20f, 1.0f, 0.0f, 0.25f, true, true, true, false }
         },
         {
             "12AX7 Preamp Warmth",
-            "Audiophile tube preamp glow ideal for everyday music listening",
-            TubeParameters{ 0.32f, 0.65f, 0.28f, 0.08f, 0.05f, 1.0f, 0.0f, 0.35f, true, true, true, false }
+            "Clean audiophile tube preamp glow for everyday listening (~2.4% THD)",
+            TubeParameters{ 0.15f, 0.70f, 0.18f, 0.05f, 0.00f, 1.0f, 0.0f, 0.25f, true, true, true, false }
         },
         {
             "Pure 2nd Harmonic (Even)",
-            "Isolated 2nd-order even harmonic generator, flat EQ",
-            TubeParameters{ 0.55f, 1.00f, 0.00f, 0.00f, 0.00f, 1.0f, 0.0f, 0.00f, false, true, true, false }
+            "Isolated 2nd-order even harmonic generator, flat EQ (~6.6% THD)",
+            TubeParameters{ 0.23f, 1.00f, 0.00f, 0.00f, 0.00f, 1.0f, 0.0f, 0.00f, false, true, true, false }
         },
         {
             "Pure 3rd Harmonic (Odd)",
-            "Isolated 3rd-order odd harmonic generator, flat EQ",
-            TubeParameters{ 0.55f, 0.00f, 1.00f, 0.00f, 0.00f, 1.0f, 0.0f, 0.00f, false, true, true, false }
+            "Isolated 3rd-order odd harmonic generator, flat EQ (~5.3% THD)",
+            TubeParameters{ 0.22f, 0.00f, 1.00f, 0.00f, 0.00f, 1.0f, 0.0f, 0.00f, false, true, true, false }
         },
         {
             "Mastering Polish",
-            "Subtle tube cohesion and analog glue for system audio",
-            TubeParameters{ 0.22f, 0.38f, 0.45f, 0.08f, 0.12f, 0.90f, 0.0f, 0.22f, true, true, true, false }
+            "Ultra-subtle tube cohesion and analog glue (~0.9% THD)",
+            TubeParameters{ 0.11f, 0.40f, 0.35f, 0.05f, 0.05f, 0.90f, 0.0f, 0.15f, true, true, true, false }
         }
     };
     return presets;

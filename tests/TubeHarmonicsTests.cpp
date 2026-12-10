@@ -365,7 +365,7 @@ void testHighCrestFactorMusicAndBypass() {
 
     std::vector<float> wetH2 = music;
     TubeParameters pH2;
-    pH2.drive = 0.60f;
+    pH2.drive = 0.65f;
     pH2.h2 = 1.0f;
     pH2.h3 = 0.0f;
     pH2.h4 = 0.0f;
@@ -381,10 +381,10 @@ void testHighCrestFactorMusicAndBypass() {
     engH2.processMono(wetH2.data(), static_cast<int>(total));
 
     const double h2DeltaDb = computeDiffRatioDb(wetH2, dryRef, 48000);
-    std::cout << "  High-crest music delta (Drive=60%, H2=100%): " << h2DeltaDb << " dB rel\n";
+    std::cout << "  High-crest music delta (Drive=65%, H2=100%): " << h2DeltaDb << " dB rel\n";
     check(h2DeltaDb > -12.0, "High-crest-factor music produces strong, clearly audible H2 energy (>-12 dB rel)");
 
-    // Verify Bypass matches dry reference cleanly
+    // Verify Power OFF (bypassed) matches dry reference cleanly
     std::vector<float> bypassed = music;
     pH2.bypassed = true;
     pH2.tubeEqEnabled = true;
@@ -395,8 +395,8 @@ void testHighCrestFactorMusicAndBypass() {
     engBypass.processMono(bypassed.data(), static_cast<int>(total));
 
     const double bypassDeltaDb = computeDiffRatioDb(bypassed, dryRef, 48000);
-    std::cout << "  Bypass residual vs dry reference: " << bypassDeltaDb << " dB\n";
-    check(bypassDeltaDb < -90.0, "Bypass passes audio cleanly with <-90 dB residual");
+    std::cout << "  Power OFF residual vs dry reference: " << bypassDeltaDb << " dB\n";
+    check(bypassDeltaDb < -90.0, "Power OFF bypasses all processing with <-90 dB residual");
 }
 
 void testSafetyAndPresets() {
@@ -411,6 +411,11 @@ void testSafetyAndPresets() {
     check(presets.size() >= 7, "Factory presets include Triode, Pentode, Push-Pull, and more");
 
     for (const auto& preset : presets) {
+        const auto readout = TubeHarmonicEngine::computeHarmonicReadout(preset.params);
+        check(readout.estimatedThdPct >= 0.5f && readout.estimatedThdPct <= 7.5f,
+              std::string("Preset '") + preset.name + "' is calibrated to clean hi-fi THD ("
+                  + std::to_string(readout.estimatedThdPct) + "%)");
+
         engine.setParameters(preset.params);
         auto lCopy = left;
         auto rCopy = right;

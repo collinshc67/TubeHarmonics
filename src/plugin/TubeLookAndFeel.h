@@ -157,21 +157,79 @@ public:
     void drawToggleButton(juce::Graphics& g,
                           juce::ToggleButton& button,
                           bool shouldDrawButtonAsHighlighted,
-                          bool /*shouldDrawButtonAsDown*/) override {
-        const auto bounds = button.getLocalBounds().toFloat().reduced(1.5f);
+                          bool shouldDrawButtonAsDown) override {
+        const auto bounds = button.getLocalBounds().toFloat().reduced(1.0f);
         const bool isOn = button.getToggleState();
 
+        // Dedicated tactile machined hardware POWER switch (placed left of preset dropdown)
+        if (button.getComponentID() == "powerSwitch") {
+            // Outer recessed anodized metal bezel
+            g.setColour(Palette::displayBg);
+            g.fillRoundedRectangle(bounds, 7.0f);
+
+            const auto inner = bounds.reduced(2.0f);
+            if (isOn) {
+                // Warm illuminated brushed-metal tactile rocker cap
+                juce::ColourGradient capGrad(juce::Colour(0xff3e2c1b), inner.getX(), inner.getY(),
+                                             juce::Colour(0xff241a12), inner.getX(), inner.getBottom(), false);
+                g.setGradientFill(capGrad);
+                g.fillRoundedRectangle(inner, 5.5f);
+
+                // Warm top bevel highlight & amber glow border
+                g.setColour(Palette::evenAmber.withAlpha(shouldDrawButtonAsHighlighted ? 0.95f : 0.78f));
+                g.drawRoundedRectangle(inner, 5.5f, 1.3f);
+            } else {
+                // Matte dark unpowered tactile cap
+                juce::ColourGradient capGrad(juce::Colour(shouldDrawButtonAsHighlighted ? 0xff282530 : 0xff211e28),
+                                             inner.getX(), inner.getY(),
+                                             juce::Colour(0xff141219), inner.getX(), inner.getBottom(), false);
+                g.setGradientFill(capGrad);
+                g.fillRoundedRectangle(inner, 5.5f);
+                g.setColour(Palette::panelBorder.brighter(shouldDrawButtonAsHighlighted ? 0.25f : 0.05f));
+                g.drawRoundedRectangle(inner, 5.5f, 1.1f);
+            }
+
+            // Slight tactile press offset
+            const float yOff = shouldDrawButtonAsDown ? 0.8f : 0.0f;
+
+            // Crisp vector Power icon (arc + vertical stem) on the left
+            const float iconCx = inner.getX() + 15.0f;
+            const float iconCy = inner.getCentreY() + yOff;
+            const float iconR  = 5.6f;
+
+            if (isOn) {
+                g.setColour(Palette::evenAmber.withAlpha(0.32f));
+                g.fillEllipse(iconCx - iconR * 1.9f, iconCy - iconR * 1.9f, iconR * 3.8f, iconR * 3.8f);
+            }
+
+            juce::Path powerArc;
+            powerArc.addCentredArc(iconCx, iconCy, iconR, iconR, 0.0f, 0.55f, juce::MathConstants<float>::twoPi - 0.55f, true);
+            const auto iconCol = isOn ? Palette::evenAmber.brighter(0.25f) : Palette::textMuted.withAlpha(0.65f);
+            g.setColour(iconCol);
+            g.strokePath(powerArc, juce::PathStrokeType(1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.drawLine(iconCx, iconCy - iconR - 1.2f, iconCx, iconCy - 0.8f, 1.8f);
+
+            // Clear status text ("PWR ON" / "PWR OFF")
+            g.setColour(isOn ? Palette::textPrimary : Palette::textMuted.withAlpha(0.75f));
+            g.setFont(juce::Font(juce::FontOptions().withHeight(11.0f).withStyle("Bold")));
+            g.drawText(isOn ? "POWER" : "OFF",
+                       inner.withTrimmedLeft(24.0f).withTrimmedRight(4.0f).translated(0.0f, yOff),
+                       juce::Justification::centred, false);
+            return;
+        }
+
+        const auto pillBounds = bounds.reduced(0.5f);
         g.setColour(isOn ? Palette::evenAmber.withAlpha(0.18f)
                          : (shouldDrawButtonAsHighlighted ? Palette::panelBg.brighter(0.08f) : Palette::panelBg));
-        g.fillRoundedRectangle(bounds, 6.0f);
+        g.fillRoundedRectangle(pillBounds, 6.0f);
 
         g.setColour(isOn ? Palette::evenAmber.withAlpha(0.85f) : Palette::panelBorder);
-        g.drawRoundedRectangle(bounds, 6.0f, 1.2f);
+        g.drawRoundedRectangle(pillBounds, 6.0f, 1.2f);
 
         // LED indicator dot
         const float dotR = 3.5f;
-        const float dotX = bounds.getX() + 11.0f;
-        const float dotY = bounds.getCentreY();
+        const float dotX = pillBounds.getX() + 11.0f;
+        const float dotY = pillBounds.getCentreY();
         if (isOn) {
             g.setColour(Palette::evenAmber.withAlpha(0.35f));
             g.fillEllipse(dotX - dotR * 2.0f, dotY - dotR * 2.0f, dotR * 4.0f, dotR * 4.0f);
@@ -184,7 +242,7 @@ public:
         g.setColour(isOn ? Palette::textPrimary : Palette::textMuted);
         g.setFont(juce::Font(juce::FontOptions().withHeight(12.0f).withStyle("Bold")));
         g.drawText(button.getButtonText(),
-                   bounds.withTrimmedLeft(19.0f).withTrimmedRight(6.0f),
+                   pillBounds.withTrimmedLeft(19.0f).withTrimmedRight(6.0f),
                    juce::Justification::centred, false);
     }
 
