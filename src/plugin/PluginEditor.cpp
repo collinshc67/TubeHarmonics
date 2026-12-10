@@ -360,7 +360,7 @@ void TubeHarmonicsAudioProcessorEditor::paint(juce::Graphics& g) {
 
     g.setColour(Palette::evenAmber.withAlpha(0.85f));
     g.setFont(juce::Font(juce::FontOptions().withHeight(9.5f).withStyle("Bold")));
-    g.drawText("LOKALIA AUDIO  •  VACUUM TUBE EMULATOR", 56, 31, 236, 14, juce::Justification::left, false);
+    g.drawText("LOKALIA AUDIO - VACUUM TUBE EMULATOR", 56, 31, 236, 14, juce::Justification::left, false);
 
     // Harmonic Order Mixer panel card (catches warm grazing light from the tube on its left side!)
     {
