@@ -6,13 +6,6 @@
 namespace tubeharmonics::dsp {
 
 namespace {
-// Per-order maximum harmonic amplitudes at Drive=100%, Order=100%.
-// Tuned for musical vacuum-tube balance across even (H2, H4) and odd (H3, H5) orders.
-constexpr double kMaxH2 = 0.28;
-constexpr double kMaxH3 = 0.24;
-constexpr double kMaxH4 = 0.16;
-constexpr double kMaxH5 = 0.14;
-
 inline double dbToLinear(double db) noexcept {
     return std::pow(10.0, db * 0.05);
 }
@@ -38,10 +31,6 @@ void TubeHarmonicEngine::prepare(double sampleRate, int /*maxBlockSize*/, int nu
     rmsAlpha1x_ = onePoleAlpha(sampleRate_, 0.065);
     rmsAlpha4x_ = onePoleAlpha(sampleRate_ * 4.0, 0.065);
 
-    // Peak envelope release (120 ms) to catch sharp drum/percussion transients smoothly
-    peakRelease1x_ = std::exp(-1.0 / (sampleRate_ * 0.120));
-    peakRelease4x_ = std::exp(-1.0 / (sampleRate_ * 4.0 * 0.120));
-
     for (auto& ch : channels_) {
         ch.dcBlocker1x.prepare(sampleRate_, 10.0);
         ch.dcBlocker4x.prepare(sampleRate_ * 4.0, 10.0);
@@ -50,7 +39,8 @@ void TubeHarmonicEngine::prepare(double sampleRate, int /*maxBlockSize*/, int nu
 
     lastEqWarmth_ = -1.0;
     firstBlock_ = true;
-    updateTubeEqFilters(targetParams_.tubeEqEnabled ? static_cast<double>(targetParams_.warmth * targetParams_.mix) : 0.0);
+    const double effMix = targetParams_.bypassed ? 0.0 : static_cast<double>(targetParams_.mix);
+    updateTubeEqFilters(targetParams_.tubeEqEnabled ? static_cast<double>(targetParams_.warmth) * effMix : 0.0);
 }
 
 void TubeHarmonicEngine::reset() noexcept {
@@ -75,8 +65,8 @@ void TubeHarmonicEngine::setParameters(const TubeParameters& params) noexcept {
 void TubeHarmonicEngine::computeHarmonicWeights(const TubeParameters& params,
                                                 double& k2, double& k3, double& k4, double& k5) noexcept {
     const double drive = std::clamp(static_cast<double>(params.drive), 0.0, 1.0);
-    // Gentle perceptual drive taper so lower settings offer fine audiophile resolution
-    const double driveCurve = std::pow(drive, 1.35);
+    // Responsive musical drive curve: gentle resolution at low Drive, unmistakable saturation above 40%
+    const double driveCurve = drive * (0.40 + 0.60 * drive);
 
     k2 = driveCurve * static_cast<double>(params.h2) * kMaxH2;
     k3 = driveCurve * static_cast<double>(params.h3) * kMaxH3;
@@ -84,9 +74,22 @@ void TubeHarmonicEngine::computeHarmonicWeights(const TubeParameters& params,
     k5 = driveCurve * static_cast<double>(params.h5) * kMaxH5;
 }
 
+double TubeHarmonicEngine::softUnitBound(double v) noexcept {
+    // Strictly linear up to 0.995 (preserves >70-88 dB harmonic isolation on steady sine waves),
+    // smoothly saturates transient spikes (|v| > 0.995) to +/-1.01 so Chebyshev polynomials
+    // stay bounded without crushing average musical body on high-crest-factor audio!
+    constexpr double kKnee = 0.995;
+    constexpr double kHead = 0.015;
+    const double absV = std::abs(v);
+    if (absV <= kKnee) {
+        return v;
+    }
+    const double shaped = kKnee + kHead * std::tanh((absV - kKnee) / kHead);
+    return (v >= 0.0) ? shaped : -shaped;
+}
+
 double TubeHarmonicEngine::softPlateCeiling(double v) noexcept {
-    // Strictly linear below 0.92 (-0.72 dBFS) so harmonic purity is untouched at normal levels,
-    // smoothly approaching +/-1.0 like vacuum-tube plate saturation on hot peaks.
+    // Linear below 0.92 (-0.72 dBFS), smoothly saturates hot peaks toward +/-1.0 like tube plate limiting.
     constexpr double kKnee = 0.92;
     constexpr double kHeadroom = 1.0 - kKnee;
     const double absV = std::abs(v);
@@ -102,31 +105,21 @@ double TubeHarmonicEngine::processNonlinearSample(double x,
                                                   ChannelState& ch,
                                                   DCBlocker& dcBlocker,
                                                   double rmsAlpha,
-                                                  double peakReleaseAlpha,
                                                   double k2, double k3, double k4, double k5,
                                                   double autoGain,
                                                   double mix) noexcept {
-    // Update dual-pole RMS^2 tracker (very low ripple on steady tones)
+    // Update dual-pole RMS^2 tracker (very low ripple on steady tones, ignores momentary peak spikes)
     const double x2 = x * x;
     ch.rmsSq1 += rmsAlpha * (x2 - ch.rmsSq1);
     ch.rmsSq2 += rmsAlpha * (ch.rmsSq1 - ch.rmsSq2);
 
-    // Update fast-attack, smooth-release peak envelope (prevents polynomial overshoot on transients)
-    const double absX = std::abs(x);
-    if (absX > ch.envPeak) {
-        ch.envPeak = absX;
-    } else {
-        ch.envPeak *= peakReleaseAlpha;
-    }
-
-    const double rRms = std::sqrt(2.0 * std::max(0.0, ch.rmsSq2));
-    const double r = std::max({rRms, ch.envPeak, 1.0e-6});
+    const double r = std::max(std::sqrt(2.0 * std::max(0.0, ch.rmsSq2)), 1.0e-6);
 
     // Smooth noise-floor gate (well below -60 dBFS) so silence produces exact zero
     const double gate = r / (r + 1.0e-4);
 
-    // Normalized signal strictly bounded in [-1, 1] for orthogonal Chebyshev polynomials
-    const double u = std::clamp(x / r, -1.0, 1.0);
+    // Normalize against musical RMS and softly bound transient peaks so real music drives T2..T5 strongly
+    const double u = softUnitBound(x / r);
     const double u2 = u * u;
     const double u3 = u2 * u;
 
@@ -151,7 +144,7 @@ double TubeHarmonicEngine::processNonlinearSample(double x,
         harm += k5 * (16.0 * u5 - 20.0 * u3 + 5.0 * u);
     }
 
-    // Scale harmonic residual back to signal amplitude and strip even-order DC offset
+    // Scale harmonic residual back to signal RMS and strip even-order DC offset
     const double harmDelta = dcBlocker.processSample(harm * r * gate);
 
     // Combine fundamental + harmonics, apply Parseval auto-gain, then soft plate ceiling
@@ -177,11 +170,11 @@ void TubeHarmonicEngine::updateTubeEqFilters(double effectiveWarmth) noexcept {
     }
 
     // Classic vacuum-tube output transformer + Miller capacitance voicing:
-    //  - Gentle sub-sonic transformer tightening at 22 Hz (only blended via low-shelf/warmth)
-    //  - Warm low-mid fullness shelf around 115 Hz (up to +2.4 dB)
-    //  - Velvety high-frequency roll-off shelf above 8.5 kHz (down to -2.4 dB)
-    const double lowBoostDb = 2.4 * effectiveWarmth;
-    const double highCutDb = -2.4 * effectiveWarmth;
+    //  - Sub-sonic transformer tightening at 20 Hz
+    //  - Warm low-mid fullness shelf around 130 Hz (up to +3.5 dB)
+    //  - Velvety high-frequency roll-off shelf above 8.0 kHz (down to -3.5 dB)
+    const double lowBoostDb = 3.5 * effectiveWarmth;
+    const double highCutDb = -3.5 * effectiveWarmth;
 
     for (auto& ch : channels_) {
         if (effectiveWarmth > 0.05) {
@@ -189,8 +182,8 @@ void TubeHarmonicEngine::updateTubeEqFilters(double effectiveWarmth) noexcept {
         } else {
             ch.hpFilter.setIdentity();
         }
-        ch.lowShelf.setLowShelf(sampleRate_, 115.0, lowBoostDb, 0.70);
-        ch.highShelf.setHighShelf(sampleRate_, 8500.0, highCutDb, 0.65);
+        ch.lowShelf.setLowShelf(sampleRate_, 130.0, lowBoostDb, 0.70);
+        ch.highShelf.setHighShelf(sampleRate_, 8000.0, highCutDb, 0.65);
     }
 }
 
@@ -215,9 +208,11 @@ void TubeHarmonicEngine::process(float* const* channelData, int numChannels, int
     const double targetAutoGain = targetParams_.autoGainEnabled
                                       ? (1.0 / std::sqrt(1.0 + harmonicEnergy))
                                       : 1.0;
-    const double targetMix = static_cast<double>(targetParams_.mix);
-    const double targetOutGain = dbToLinear(static_cast<double>(targetParams_.outputGainDb));
-    const double targetEqWarmth = targetParams_.tubeEqEnabled
+    const double targetMix = targetParams_.bypassed ? 0.0 : static_cast<double>(targetParams_.mix);
+    const double targetOutGain = targetParams_.bypassed
+                                     ? 1.0
+                                     : dbToLinear(static_cast<double>(targetParams_.outputGainDb));
+    const double targetEqWarmth = (targetParams_.tubeEqEnabled && !targetParams_.bypassed)
                                       ? static_cast<double>(targetParams_.warmth) * targetMix
                                       : 0.0;
 
@@ -268,14 +263,14 @@ void TubeHarmonicEngine::process(float* const* channelData, int numChannels, int
                 ch.oversampler.upsample(x, buf4x);
                 for (double& s : buf4x) {
                     s = processNonlinearSample(s, ch, ch.dcBlocker4x,
-                                               rmsAlpha4x_, peakRelease4x_,
+                                               rmsAlpha4x_,
                                                smoothed_.k2, smoothed_.k3, smoothed_.k4, smoothed_.k5,
                                                smoothed_.autoGain, smoothed_.mix);
                 }
                 y = ch.oversampler.downsample(buf4x);
             } else {
                 y = processNonlinearSample(x, ch, ch.dcBlocker1x,
-                                           rmsAlpha1x_, peakRelease1x_,
+                                           rmsAlpha1x_,
                                            smoothed_.k2, smoothed_.k3, smoothed_.k4, smoothed_.k5,
                                            smoothed_.autoGain, smoothed_.mix);
             }
@@ -313,6 +308,10 @@ int TubeHarmonicEngine::getLatencySamples() const noexcept {
 
 double TubeHarmonicEngine::evaluateTransferCurve(double x, const TubeParameters& params) noexcept {
     const double u = std::clamp(x, -1.0, 1.0);
+    if (params.bypassed) {
+        return u;
+    }
+
     double k2 = 0.0;
     double k3 = 0.0;
     double k4 = 0.0;
@@ -324,25 +323,24 @@ double TubeHarmonicEngine::evaluateTransferCurve(double x, const TubeParameters&
     const double u4 = u2 * u2;
     const double u5 = u3 * u2;
 
-    // Centered Chebyshev polynomials (DC-removed analytical form for transfer curve visualization)
-    const double harm = k2 * (2.0 * u2 - 1.0)
+    const double harm = k2 * (2.0 * u2)
                       + k3 * (3.0 * u - 4.0 * u3)
-                      + k4 * (8.0 * u4 - 8.0 * u2 + 1.0)
+                      + k4 * (8.0 * u4 - 8.0 * u2)
                       + k5 * (16.0 * u5 - 20.0 * u3 + 5.0 * u);
-
-    // Subtract zero-crossing bias so the curve visually passes cleanly near origin while showing asymmetry
-    const double zeroBias = k2 * (-1.0) + k4 * (1.0);
-    const double centeredHarm = harm - zeroBias;
 
     const double harmonicEnergy = k2 * k2 + k3 * k3 + k4 * k4 + k5 * k5;
     const double autoGain = params.autoGainEnabled ? (1.0 / std::sqrt(1.0 + harmonicEnergy)) : 1.0;
 
-    const double wet = softPlateCeiling((u + centeredHarm) * autoGain);
+    const double wet = softPlateCeiling((u + harm) * autoGain);
     const double mix = std::clamp(static_cast<double>(params.mix), 0.0, 1.0);
     return u + mix * (wet - u);
 }
 
 HarmonicReadout TubeHarmonicEngine::computeHarmonicReadout(const TubeParameters& params) noexcept {
+    if (params.bypassed) {
+        return {};
+    }
+
     double k2 = 0.0;
     double k3 = 0.0;
     double k4 = 0.0;
@@ -369,37 +367,37 @@ const std::vector<TubePreset>& TubeHarmonicEngine::getFactoryPresets() {
         {
             "300B Triode (SET)",
             "Classic Single-Ended Triode: lush dominant 2nd harmonic warmth",
-            TubeParameters{ 0.38f, 0.78f, 0.14f, 0.08f, 0.02f, 1.0f, 0.0f, 0.45f, true, true, true }
+            TubeParameters{ 0.50f, 0.85f, 0.18f, 0.10f, 0.02f, 1.0f, 0.0f, 0.50f, true, true, true, false }
         },
         {
             "EL34 Pentode",
             "British pentode richness: balanced 2nd & 3rd with crisp upper presence",
-            TubeParameters{ 0.46f, 0.35f, 0.68f, 0.18f, 0.22f, 1.0f, 0.0f, 0.35f, true, true, true }
+            TubeParameters{ 0.58f, 0.42f, 0.76f, 0.22f, 0.28f, 1.0f, 0.0f, 0.40f, true, true, true, false }
         },
         {
             "KT88 Push-Pull",
             "Symmetrical Class-AB push-pull power amp: punchy odd harmonics",
-            TubeParameters{ 0.42f, 0.08f, 0.74f, 0.04f, 0.32f, 1.0f, 0.0f, 0.25f, true, true, true }
+            TubeParameters{ 0.55f, 0.10f, 0.85f, 0.05f, 0.38f, 1.0f, 0.0f, 0.30f, true, true, true, false }
         },
         {
             "12AX7 Preamp Warmth",
-            "Subtle audiophile tube preamp glow ideal for everyday listening",
-            TubeParameters{ 0.22f, 0.58f, 0.24f, 0.06f, 0.04f, 1.0f, 0.0f, 0.30f, true, true, true }
+            "Audiophile tube preamp glow ideal for everyday music listening",
+            TubeParameters{ 0.32f, 0.65f, 0.28f, 0.08f, 0.05f, 1.0f, 0.0f, 0.35f, true, true, true, false }
         },
         {
             "Pure 2nd Harmonic (Even)",
             "Isolated 2nd-order even harmonic generator, flat EQ",
-            TubeParameters{ 0.35f, 1.00f, 0.00f, 0.00f, 0.00f, 1.0f, 0.0f, 0.00f, false, true, true }
+            TubeParameters{ 0.55f, 1.00f, 0.00f, 0.00f, 0.00f, 1.0f, 0.0f, 0.00f, false, true, true, false }
         },
         {
             "Pure 3rd Harmonic (Odd)",
             "Isolated 3rd-order odd harmonic generator, flat EQ",
-            TubeParameters{ 0.35f, 0.00f, 1.00f, 0.00f, 0.00f, 1.0f, 0.0f, 0.00f, false, true, true }
+            TubeParameters{ 0.55f, 0.00f, 1.00f, 0.00f, 0.00f, 1.0f, 0.0f, 0.00f, false, true, true, false }
         },
         {
             "Mastering Polish",
-            "Ultra-subtle tube cohesion and analog glue for system audio",
-            TubeParameters{ 0.16f, 0.32f, 0.42f, 0.05f, 0.10f, 0.85f, 0.0f, 0.18f, true, true, true }
+            "Subtle tube cohesion and analog glue for system audio",
+            TubeParameters{ 0.22f, 0.38f, 0.45f, 0.08f, 0.12f, 0.90f, 0.0f, 0.22f, true, true, true, false }
         }
     };
     return presets;

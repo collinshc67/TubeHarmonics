@@ -206,10 +206,10 @@ private:
 
         // Compact live H2..H5 contribution mini-bars in top-left overlay
         const std::array<std::pair<const char*, float>, 4> hBars = {{
-            { "H2", readout.h2Level / 0.28f },
-            { "H3", readout.h3Level / 0.24f },
-            { "H4", readout.h4Level / 0.16f },
-            { "H5", readout.h5Level / 0.14f }
+            { "H2", readout.h2Level / static_cast<float>(dsp::TubeHarmonicEngine::kMaxH2) },
+            { "H3", readout.h3Level / static_cast<float>(dsp::TubeHarmonicEngine::kMaxH3) },
+            { "H4", readout.h4Level / static_cast<float>(dsp::TubeHarmonicEngine::kMaxH4) },
+            { "H5", readout.h5Level / static_cast<float>(dsp::TubeHarmonicEngine::kMaxH5) }
         }};
         float bx = plot.getX() + 4.0f;
         const float by = plot.getY() + 4.0f;

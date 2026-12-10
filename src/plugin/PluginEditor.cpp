@@ -73,6 +73,7 @@ TubeHarmonicsAudioProcessorEditor::TubeHarmonicsAudioProcessorEditor(TubeHarmoni
     addAndMakeVisible(presetBox_);
 
     // Header toggles
+    addAndMakeVisible(bypassButton_);
     addAndMakeVisible(oversampleButton_);
     addAndMakeVisible(tubeEqButton_);
     addAndMakeVisible(autoGainButton_);
@@ -96,9 +97,9 @@ TubeHarmonicsAudioProcessorEditor::TubeHarmonicsAudioProcessorEditor(TubeHarmoni
     configureLabel(h4Title_, "4TH  EVEN", 11.0f, Palette::evenAmber, true);
     configureLabel(h5Title_, "5TH  ODD",  11.0f, Palette::oddCopper, true);
 
-    configureLabel(h2Value_, "78%", 12.0f, Palette::textPrimary, true);
-    configureLabel(h3Value_, "14%", 12.0f, Palette::textPrimary, true);
-    configureLabel(h4Value_, "8%",  12.0f, Palette::textPrimary, true);
+    configureLabel(h2Value_, "85%", 12.0f, Palette::textPrimary, true);
+    configureLabel(h3Value_, "18%", 12.0f, Palette::textPrimary, true);
+    configureLabel(h4Value_, "10%", 12.0f, Palette::textPrimary, true);
     configureLabel(h5Value_, "2%",  12.0f, Palette::textPrimary, true);
 
     for (auto* lbl : { &h2Title_, &h3Title_, &h4Title_, &h5Title_,
@@ -107,9 +108,9 @@ TubeHarmonicsAudioProcessorEditor::TubeHarmonicsAudioProcessorEditor(TubeHarmoni
     }
 
     // Quick harmonic macro buttons
-    evenOnlyBtn_.onClick  = [this] { setHarmonicWeights(0.85f, 0.00f, 0.25f, 0.00f); };
-    oddOnlyBtn_.onClick   = [this] { setHarmonicWeights(0.00f, 0.85f, 0.00f, 0.28f); };
-    balancedBtn_.onClick  = [this] { setHarmonicWeights(0.55f, 0.45f, 0.15f, 0.12f); };
+    evenOnlyBtn_.onClick  = [this] { setHarmonicWeights(0.95f, 0.00f, 0.30f, 0.00f); };
+    oddOnlyBtn_.onClick   = [this] { setHarmonicWeights(0.00f, 0.95f, 0.00f, 0.35f); };
+    balancedBtn_.onClick  = [this] { setHarmonicWeights(0.65f, 0.55f, 0.20f, 0.15f); };
     clearHarmBtn_.onClick = [this] { setHarmonicWeights(0.00f, 0.00f, 0.00f, 0.00f); };
 
     for (auto* btn : { &evenOnlyBtn_, &oddOnlyBtn_, &balancedBtn_, &clearHarmBtn_ }) {
@@ -118,8 +119,8 @@ TubeHarmonicsAudioProcessorEditor::TubeHarmonicsAudioProcessorEditor(TubeHarmoni
     }
 
     // Master stage rotary knobs
-    configureRotaryKnob(driveSlider_,  Palette::oddCopper, 0.38);
-    configureRotaryKnob(warmthSlider_, Palette::evenAmber, 0.45);
+    configureRotaryKnob(driveSlider_,  Palette::oddCopper, 0.50);
+    configureRotaryKnob(warmthSlider_, Palette::evenAmber, 0.50);
     configureRotaryKnob(mixSlider_,    Palette::evenAmber, 1.00);
     configureRotaryKnob(outputSlider_, Palette::textPrimary, 0.0);
 
@@ -133,8 +134,8 @@ TubeHarmonicsAudioProcessorEditor::TubeHarmonicsAudioProcessorEditor(TubeHarmoni
     configureLabel(mixTitle_,    "MIX",     11.0f, Palette::textMuted, true);
     configureLabel(outputTitle_, "OUTPUT",  11.0f, Palette::textMuted, true);
 
-    configureLabel(driveValue_,  "38%",     11.5f, Palette::textPrimary, true);
-    configureLabel(warmthValue_, "45%",     11.5f, Palette::textPrimary, true);
+    configureLabel(driveValue_,  "50%",     11.5f, Palette::textPrimary, true);
+    configureLabel(warmthValue_, "50%",     11.5f, Palette::textPrimary, true);
     configureLabel(mixValue_,    "100%",    11.5f, Palette::textPrimary, true);
     configureLabel(outputValue_, "0.0 dB",  11.5f, Palette::textPrimary, true);
 
@@ -153,12 +154,13 @@ TubeHarmonicsAudioProcessorEditor::TubeHarmonicsAudioProcessorEditor(TubeHarmoni
     warmthAttach_     = std::make_unique<SliderAttachment>(apvts, ParamIDs::warmth, warmthSlider_);
     mixAttach_        = std::make_unique<SliderAttachment>(apvts, ParamIDs::mix, mixSlider_);
     outputAttach_     = std::make_unique<SliderAttachment>(apvts, ParamIDs::outputGain, outputSlider_);
+    bypassAttach_     = std::make_unique<ButtonAttachment>(apvts, ParamIDs::bypass, bypassButton_);
     oversampleAttach_ = std::make_unique<ButtonAttachment>(apvts, ParamIDs::oversample4x, oversampleButton_);
     tubeEqAttach_     = std::make_unique<ButtonAttachment>(apvts, ParamIDs::tubeEq, tubeEqButton_);
     autoGainAttach_   = std::make_unique<ButtonAttachment>(apvts, ParamIDs::autoGain, autoGainButton_);
 
     // Clean size tailored for SoundSource, eqMac Pro, and DAW plugin windows
-    setSize(760, 520);
+    setSize(800, 520);
     startTimerHz(30);
 }
 
@@ -207,7 +209,9 @@ void TubeHarmonicsAudioProcessorEditor::timerCallback() {
     dispOutR_ = smoothMeter(dispOutR_, processor_.getOutputLevelR());
 
     const float audioEnergy = std::max(dispOutL_, dispOutR_);
-    const float targetGlow = juce::jlimit(0.18f, 1.0f, 0.25f + 0.45f * p.drive + 0.45f * audioEnergy);
+    const float targetGlow = p.bypassed
+                                 ? 0.05f
+                                 : juce::jlimit(0.18f, 1.0f, 0.25f + 0.45f * p.drive + 0.45f * audioEnergy);
     tubeGlow_ += 0.18f * (targetGlow - tubeGlow_);
 
     // Update FFT spectrum & transfer curve display
@@ -345,16 +349,18 @@ void TubeHarmonicsAudioProcessorEditor::resized() {
     // 1. Header row (44 px)
     auto header = area.removeFromTop(42);
     tubeIconArea_ = header.removeFromLeft(38);
-    header.removeFromLeft(224); // Title & subtitle space
+    header.removeFromLeft(200); // Title & subtitle space
 
-    auto toggleRight = header.removeFromRight(246);
-    oversampleButton_.setBounds(toggleRight.removeFromLeft(74).reduced(2, 6));
-    toggleRight.removeFromLeft(6);
+    auto toggleRight = header.removeFromRight(322);
+    bypassButton_.setBounds(toggleRight.removeFromLeft(74).reduced(2, 6));
+    toggleRight.removeFromLeft(5);
+    oversampleButton_.setBounds(toggleRight.removeFromLeft(72).reduced(2, 6));
+    toggleRight.removeFromLeft(5);
     tubeEqButton_.setBounds(toggleRight.removeFromLeft(80).reduced(2, 6));
-    toggleRight.removeFromLeft(6);
-    autoGainButton_.setBounds(toggleRight.removeFromLeft(80).reduced(2, 6));
+    toggleRight.removeFromLeft(5);
+    autoGainButton_.setBounds(toggleRight.removeFromLeft(81).reduced(2, 6));
 
-    header.removeFromRight(10);
+    header.removeFromRight(8);
     presetBox_.setBounds(header.reduced(0, 6));
 
     area.removeFromTop(10);

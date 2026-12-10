@@ -31,6 +31,7 @@ TubeHarmonicsAudioProcessor::TubeHarmonicsAudioProcessor()
     tubeEqParam_       = apvts_.getRawParameterValue(ParamIDs::tubeEq);
     autoGainParam_     = apvts_.getRawParameterValue(ParamIDs::autoGain);
     oversample4xParam_ = apvts_.getRawParameterValue(ParamIDs::oversample4x);
+    bypassParam_       = apvts_.getRawParameterValue(ParamIDs::bypass);
 
     syncEngineParameters();
 }
@@ -55,19 +56,19 @@ juce::AudioProcessorValueTreeState::ParameterLayout TubeHarmonicsAudioProcessor:
     // Default to "300B Triode (SET)" preset values
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{ ParamIDs::drive, 1 }, "Drive",
-        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.38f, pctAttrs));
+        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.50f, pctAttrs));
 
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{ ParamIDs::h2, 1 }, "2nd Harmonic (Even)",
-        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.78f, pctAttrs));
+        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.85f, pctAttrs));
 
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{ ParamIDs::h3, 1 }, "3rd Harmonic (Odd)",
-        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.14f, pctAttrs));
+        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.18f, pctAttrs));
 
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{ ParamIDs::h4, 1 }, "4th Harmonic (Even)",
-        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.08f, pctAttrs));
+        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.10f, pctAttrs));
 
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{ ParamIDs::h5, 1 }, "5th Harmonic (Odd)",
@@ -83,7 +84,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout TubeHarmonicsAudioProcessor:
 
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{ ParamIDs::warmth, 1 }, "Tube Warmth",
-        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.45f, pctAttrs));
+        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.50f, pctAttrs));
 
     params.push_back(std::make_unique<juce::AudioParameterBool>(
         juce::ParameterID{ ParamIDs::tubeEq, 1 }, "Tube EQ Voicing", true));
@@ -93,6 +94,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout TubeHarmonicsAudioProcessor:
 
     params.push_back(std::make_unique<juce::AudioParameterBool>(
         juce::ParameterID{ ParamIDs::oversample4x, 1 }, "4x Oversampling", true));
+
+    params.push_back(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID{ ParamIDs::bypass, 1 }, "Bypass", false));
 
     return { params.begin(), params.end() };
 }
@@ -137,6 +141,7 @@ dsp::TubeParameters TubeHarmonicsAudioProcessor::getCurrentTubeParameters() cons
     p.tubeEqEnabled   = tubeEqParam_->load(std::memory_order_relaxed) >= 0.5f;
     p.autoGainEnabled = autoGainParam_->load(std::memory_order_relaxed) >= 0.5f;
     p.oversampling4x  = oversample4xParam_->load(std::memory_order_relaxed) >= 0.5f;
+    p.bypassed        = bypassParam_->load(std::memory_order_relaxed) >= 0.5f;
     return p;
 }
 

@@ -159,7 +159,7 @@ void testIsolatedHarmonicOrder(int targetOrder) {
               << ", isolation=" << isolationDb << " dB"
               << ", DC=" << dcDb << " dBc\n";
 
-    check(targetDb > -30.0 && targetDb < -8.0,
+    check(targetDb > -24.0 && targetDb < -2.0,
           "Isolated H" + std::to_string(targetOrder) + " generated at expected musical level");
     check(isolationDb > 45.0,
           "Isolated H" + std::to_string(targetOrder) + " has >45 dB separation from other harmonics");
@@ -318,10 +318,85 @@ void testTubeEqVoicing() {
     std::cout << "  Tube EQ voicing (100% warmth): 60Hz=" << bassDb << " dB, 1kHz=" << midDb
               << " dB, 14kHz=" << highDb << " dB (EQ off 14kHz=" << flatHighDb << " dB)\n";
 
-    check(bassDb > 1.2 && bassDb < 3.0, "Tube EQ boosts warm low-end around 60 Hz");
-    check(std::abs(midDb) < 0.4, "Tube EQ keeps 1 kHz midrange balanced");
-    check(highDb < -1.0 && highDb > -3.0, "Tube EQ smoothly rolls off treble at 14 kHz");
+    check(bassDb > 2.0 && bassDb < 4.2, "Tube EQ boosts warm low-end around 60 Hz");
+    check(std::abs(midDb) < 0.5, "Tube EQ keeps 1 kHz midrange balanced");
+    check(highDb < -2.0 && highDb > -4.2, "Tube EQ smoothly rolls off treble at 14 kHz");
     check(std::abs(flatHighDb) < 0.05, "Tube EQ OFF keeps 14 kHz ruler-flat");
+}
+
+void testHighCrestFactorMusicAndBypass() {
+    // Realistic music-like signal: warm chord body + sharp drum transients (~10-12 dB crest factor)
+    constexpr double sampleRate = 48000.0;
+    constexpr std::size_t total = 96000;
+    std::vector<float> music(total);
+    for (std::size_t n = 0; n < total; ++n) {
+        const double t = static_cast<double>(n) / sampleRate;
+        const double body = 0.14 * std::sin(2.0 * kPi * 196.0 * t)
+                          + 0.12 * std::sin(2.0 * kPi * 293.66 * t)
+                          + 0.10 * std::sin(2.0 * kPi * 392.0 * t);
+        const double spike = 0.85 * std::exp(-static_cast<double>(n % 4096) / 24.0)
+                           * std::sin(2.0 * kPi * 1800.0 * t);
+        music[n] = static_cast<float>(body + spike);
+    }
+
+    auto computeDiffRatioDb = [](const std::vector<float>& a, const std::vector<float>& b, std::size_t start) {
+        double diffSq = 0.0;
+        double refSq = 0.0;
+        for (std::size_t i = start; i < a.size(); ++i) {
+            const double d = static_cast<double>(a[i]) - static_cast<double>(b[i]);
+            diffSq += d * d;
+            refSq += static_cast<double>(b[i]) * static_cast<double>(b[i]);
+        }
+        return toDb(std::sqrt(diffSq / std::max(refSq, 1.0e-12)));
+    };
+
+    // Compare processed H2=100%, Drive=60% against clean dry (both 4x oversampled so phase aligns)
+    std::vector<float> dryRef = music;
+    TubeParameters pDry;
+    pDry.drive = 0.0f;
+    pDry.mix = 0.0f;
+    pDry.tubeEqEnabled = false;
+    pDry.oversampling4x = true;
+
+    TubeHarmonicEngine engDry;
+    engDry.prepare(sampleRate, 512, 1);
+    engDry.setParameters(pDry);
+    engDry.processMono(dryRef.data(), static_cast<int>(total));
+
+    std::vector<float> wetH2 = music;
+    TubeParameters pH2;
+    pH2.drive = 0.60f;
+    pH2.h2 = 1.0f;
+    pH2.h3 = 0.0f;
+    pH2.h4 = 0.0f;
+    pH2.h5 = 0.0f;
+    pH2.mix = 1.0f;
+    pH2.tubeEqEnabled = false;
+    pH2.autoGainEnabled = true;
+    pH2.oversampling4x = true;
+
+    TubeHarmonicEngine engH2;
+    engH2.prepare(sampleRate, 512, 1);
+    engH2.setParameters(pH2);
+    engH2.processMono(wetH2.data(), static_cast<int>(total));
+
+    const double h2DeltaDb = computeDiffRatioDb(wetH2, dryRef, 48000);
+    std::cout << "  High-crest music delta (Drive=60%, H2=100%): " << h2DeltaDb << " dB rel\n";
+    check(h2DeltaDb > -12.0, "High-crest-factor music produces strong, clearly audible H2 energy (>-12 dB rel)");
+
+    // Verify Bypass matches dry reference cleanly
+    std::vector<float> bypassed = music;
+    pH2.bypassed = true;
+    pH2.tubeEqEnabled = true;
+    pH2.warmth = 1.0f;
+    TubeHarmonicEngine engBypass;
+    engBypass.prepare(sampleRate, 512, 1);
+    engBypass.setParameters(pH2);
+    engBypass.processMono(bypassed.data(), static_cast<int>(total));
+
+    const double bypassDeltaDb = computeDiffRatioDb(bypassed, dryRef, 48000);
+    std::cout << "  Bypass residual vs dry reference: " << bypassDeltaDb << " dB\n";
+    check(bypassDeltaDb < -90.0, "Bypass passes audio cleanly with <-90 dB residual");
 }
 
 void testSafetyAndPresets() {
@@ -369,7 +444,10 @@ int main() {
     std::cout << "\n4. Tube EQ Voicing Frequency Response:\n";
     testTubeEqVoicing();
 
-    std::cout << "\n5. Numerical Safety & Factory Presets:\n";
+    std::cout << "\n5. High-Crest-Factor Real Music Audibility & Bypass:\n";
+    testHighCrestFactorMusicAndBypass();
+
+    std::cout << "\n6. Numerical Safety & Factory Presets:\n";
     testSafetyAndPresets();
 
     std::cout << "\n========================================\n";
