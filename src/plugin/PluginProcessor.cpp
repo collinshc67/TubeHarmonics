@@ -59,10 +59,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout TubeHarmonicsAudioProcessor:
                            return juce::String(value, 1) + " dB";
                        });
 
-    // Default to calibrated hi-fi "300B - Single-Ended Triode" preset (~4.5% THD)
+    // Default to calibrated hi-fi "300B - Single-Ended Triode" preset (~4.4% THD)
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{ ParamIDs::drive, 1 }, "Drive",
-        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.20f, pctAttrs));
+        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.38f, pctAttrs));
 
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{ ParamIDs::h2, 1 }, "2nd Harmonic (Even)",

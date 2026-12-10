@@ -102,7 +102,7 @@ TubeHarmonicsAudioProcessorEditor::TubeHarmonicsAudioProcessorEditor(TubeHarmoni
 
     // Harmonic order vertical faders & Anti-IMD A/B toggle
     antiImdButton_.setMouseCursor(juce::MouseCursor::PointingHandCursor);
-    antiImdButton_.setTooltip("Anti-IMD: splits bass (<180 Hz) & mids (180 Hz-3.4 kHz) in the harmonic sidechain to prevent bass/treble intermodulation crinkle");
+    antiImdButton_.setTooltip("Anti-IMD: 3-band LR4 harmonic sidechain (<180 Hz, 180-800 Hz, 800 Hz-2.8 kHz) + 4.2 kHz Miller silk filter (dry audio stays 100% untouched)");
     addAndMakeVisible(antiImdButton_);
 
     configureHarmonicFader(h2Slider_, Palette::evenAmber);
@@ -142,7 +142,7 @@ TubeHarmonicsAudioProcessorEditor::TubeHarmonicsAudioProcessorEditor(TubeHarmoni
     }
 
     // Master stage rotary knobs
-    configureRotaryKnob(driveSlider_,  Palette::oddCopper, 0.20);
+    configureRotaryKnob(driveSlider_,  Palette::oddCopper, 0.38);
     configureRotaryKnob(warmthSlider_, Palette::evenAmber, 0.35);
     configureRotaryKnob(mixSlider_,    Palette::evenAmber, 1.00);
     configureRotaryKnob(outputSlider_, Palette::textPrimary, 0.0);
@@ -157,7 +157,7 @@ TubeHarmonicsAudioProcessorEditor::TubeHarmonicsAudioProcessorEditor(TubeHarmoni
     configureLabel(mixTitle_,    "MIX",     11.0f, Palette::textMuted, true);
     configureLabel(outputTitle_, "OUTPUT",  11.0f, Palette::textMuted, true);
 
-    configureLabel(driveValue_,  "20%",     11.5f, Palette::textPrimary, true);
+    configureLabel(driveValue_,  "38%",     11.5f, Palette::textPrimary, true);
     configureLabel(warmthValue_, "35%",     11.5f, Palette::textPrimary, true);
     configureLabel(mixValue_,    "100%",    11.5f, Palette::textPrimary, true);
     configureLabel(outputValue_, "0.0 dB",  11.5f, Palette::textPrimary, true);

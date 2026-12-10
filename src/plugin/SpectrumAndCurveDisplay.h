@@ -210,15 +210,28 @@ private:
         const auto params = processor_.getCurrentTubeParameters();
         const auto readout = dsp::TubeHarmonicEngine::computeHarmonicReadout(params);
 
-        // THD% pill badge in top-right of spectrum display
+        // THD% pill badge in top-right of spectrum display, color-coded by distortion zone:
+        //  0-8%  Hi-Fi sweet spot (warm amber)
+        //  8-14% Vintage saturation (deep copper-orange)
+        //  >14%  Heavy tube overdrive (hot red-orange)
+        const float thd = readout.estimatedThdPct;
+        juce::Colour thdCol = Palette::evenAmber;
+        if (params.bypassed) {
+            thdCol = Palette::textMuted;
+        } else if (thd > 14.0f) {
+            thdCol = juce::Colour(0xffff4d4d);
+        } else if (thd > 8.0f) {
+            thdCol = Palette::oddCopper;
+        }
+
         auto badgeArea = bounds.reduced(10.0f, 5.0f).removeFromTop(18.0f).removeFromRight(92.0f);
-        g.setColour(Palette::evenAmber.withAlpha(0.14f));
+        g.setColour(thdCol.withAlpha(params.bypassed ? 0.08f : 0.15f));
         g.fillRoundedRectangle(badgeArea, 4.0f);
-        g.setColour(Palette::evenAmber.withAlpha(0.6f));
+        g.setColour(thdCol.withAlpha(params.bypassed ? 0.35f : 0.65f));
         g.drawRoundedRectangle(badgeArea, 4.0f, 0.9f);
-        g.setColour(Palette::evenAmber);
+        g.setColour(thdCol);
         g.setFont(juce::Font(juce::FontOptions().withHeight(10.5f).withStyle("Bold")));
-        g.drawText("THD " + juce::String(readout.estimatedThdPct, 1) + "%", badgeArea, juce::Justification::centred, false);
+        g.drawText("THD " + juce::String(thd, 1) + "%", badgeArea, juce::Justification::centred, false);
 
         auto plot = bounds.reduced(10.0f, 10.0f);
         plot.removeFromTop(18.0f);

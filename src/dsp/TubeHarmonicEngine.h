@@ -12,7 +12,7 @@
 namespace tubeharmonics::dsp {
 
 struct TubeParameters {
-    float drive = 0.20f;          // 0.0 .. 1.0 (overall harmonic distortion amount)
+    float drive = 0.38f;          // 0.0 .. 1.0 (overall harmonic distortion amount)
     float h2 = 0.85f;             // 0.0 .. 1.0 (2nd order harmonic - warm even triode)
     float h3 = 0.06f;             // 0.0 .. 1.0 (3rd order harmonic - punchy odd pentode)
     float h4 = 0.05f;             // 0.0 .. 1.0 (4th order harmonic - upper even shimmer)
@@ -24,7 +24,7 @@ struct TubeParameters {
     bool autoGainEnabled = true;  // Toggle Parseval RMS auto-gain compensation
     bool oversampling4x = true;   // Toggle 4x anti-aliasing oversampling
     bool bypassed = false;        // True when master Power switch is OFF
-    bool antiImdEnabled = true;   // Dual-band + treble-safe harmonic sidechain to eliminate IMD crinkle
+    bool antiImdEnabled = true;   // 3-band LR4 + Miller silk harmonic sidechain to eliminate IMD crinkle
 };
 
 struct TubePreset {
@@ -60,6 +60,7 @@ struct HarmonicTapBuffers {
  * Uses RMS-normalized orthogonal Chebyshev harmonic synthesis (T2..T5) with:
  * - Independent 2nd, 3rd, 4th, and 5th harmonic order control
  * - Real-music RMS normalization + soft unit bounding (avoids crest-factor crushing)
+ * - 3-band phase-coherent Linkwitz-Riley (LR4) Anti-IMD sidechain + Miller silk harmonic filter
  * - 4x elliptic polyphase IIR oversampling (>106 dB aliasing rejection)
  * - Double-precision DC blockers stripping even-order DC offset per order
  * - Parseval-exact RMS auto-gain compensation
@@ -69,11 +70,12 @@ struct HarmonicTapBuffers {
 class TubeHarmonicEngine {
 public:
     // Per-order maximum harmonic amplitudes at Drive=100%, Order=100%.
-    // Generous range from subtle audiophile warmth (low Drive) to rich tube saturation (high Drive).
-    static constexpr double kMaxH2 = 0.75;
-    static constexpr double kMaxH3 = 0.65;
-    static constexpr double kMaxH4 = 0.45;
-    static constexpr double kMaxH5 = 0.40;
+    // Tuned for fine-grained hi-fi control across 0-55% Drive (0-10% THD), warm vintage
+    // saturation across 55-75% Drive (10-18% THD), and heavy overdrive up to ~36% THD at 100%.
+    static constexpr double kMaxH2 = 0.36;
+    static constexpr double kMaxH3 = 0.30;
+    static constexpr double kMaxH4 = 0.22;
+    static constexpr double kMaxH5 = 0.18;
 
     TubeHarmonicEngine() = default;
 
@@ -128,6 +130,34 @@ private:
         double h5 = 0.0;
     };
 
+    // 4th-order Linkwitz-Riley (24 dB/oct) crossover stage: cascaded 2nd-order Butterworth pair.
+    // LP and HP outputs are exactly 0 degrees in-phase at every frequency (all orders H2..H5 sum cleanly).
+    struct LR4Filter {
+        BiquadFilter s1;
+        BiquadFilter s2;
+
+        void setLowPass(double rate, double cutoffHz) noexcept {
+            constexpr double kButterworthQ = 0.7071067811865476;
+            s1.setLowPass(rate, cutoffHz, kButterworthQ);
+            s2.setLowPass(rate, cutoffHz, kButterworthQ);
+        }
+
+        void setHighPass(double rate, double cutoffHz) noexcept {
+            constexpr double kButterworthQ = 0.7071067811865476;
+            s1.setHighPass(rate, cutoffHz, kButterworthQ);
+            s2.setHighPass(rate, cutoffHz, kButterworthQ);
+        }
+
+        void reset() noexcept {
+            s1.reset();
+            s2.reset();
+        }
+
+        inline double processSample(double x) noexcept {
+            return s2.processSample(s1.processSample(x));
+        }
+    };
+
     struct HarmonicBandState {
         DCBlocker dcH2;
         DCBlocker dcH4;
@@ -148,30 +178,74 @@ private:
         }
     };
 
+    // Gentle 1st-order Miller-capacitance "silk" RC low-pass applied to generated harmonics ONLY.
+    struct MillerSilkState {
+        double h2 = 0.0;
+        double h3 = 0.0;
+        double h4 = 0.0;
+        double h5 = 0.0;
+
+        void reset() noexcept {
+            h2 = 0.0;
+            h3 = 0.0;
+            h4 = 0.0;
+            h5 = 0.0;
+        }
+    };
+
+    struct RateDomainState {
+        double rmsSq1 = 0.0;
+        double rmsSq2 = 0.0;
+
+        HarmonicBandState full;
+        HarmonicBandState low;      // < 180 Hz
+        HarmonicBandState lowMid;   // 180 Hz - 800 Hz
+        HarmonicBandState highMid;  // 800 Hz - 2.6 kHz
+
+        LR4Filter lowLp;            // 180 Hz LR4 LP
+        LR4Filter aboveLowHp;       // 180 Hz LR4 HP
+        BiquadFilter midCeilingLp;  // 2800 Hz 2nd-order Butterworth LP (shared by lowMid & highMid for 0-deg phase alignment)
+        LR4Filter lowMidLp;         // 800 Hz LR4 LP
+        LR4Filter highMidHp;        // 800 Hz LR4 HP
+
+        MillerSilkState silk;
+
+        void prepare(double rate) noexcept {
+            constexpr double kButterworthQ = 0.7071067811865476;
+            full.prepare(rate);
+            low.prepare(rate);
+            lowMid.prepare(rate);
+            highMid.prepare(rate);
+
+            lowLp.setLowPass(rate, 180.0);
+            aboveLowHp.setHighPass(rate, 180.0);
+            midCeilingLp.setLowPass(rate, 2800.0, kButterworthQ);
+            lowMidLp.setLowPass(rate, 800.0);
+            highMidHp.setHighPass(rate, 800.0);
+            reset();
+        }
+
+        void reset() noexcept {
+            rmsSq1 = 0.0;
+            rmsSq2 = 0.0;
+            full.reset();
+            low.reset();
+            lowMid.reset();
+            highMid.reset();
+            lowLp.reset();
+            aboveLowHp.reset();
+            midCeilingLp.reset();
+            lowMidLp.reset();
+            highMidHp.reset();
+            silk.reset();
+        }
+    };
+
     struct ChannelState {
         Oversampler4x oversampler;
 
-        // Shared dual-pole full-band RMS^2 trackers (1x and 4x rates)
-        double rmsSq1_1x = 0.0;
-        double rmsSq2_1x = 0.0;
-        double rmsSq1_4x = 0.0;
-        double rmsSq2_4x = 0.0;
-
-        // Harmonic generator states (1x and 4x rates):
-        // full-band + dual-band Anti-IMD (low <180Hz, mid 180Hz-3.4kHz)
-        HarmonicBandState full1x;
-        HarmonicBandState low1x;
-        HarmonicBandState mid1x;
-        BiquadFilter lowLp1x;
-        BiquadFilter midHp1x;
-        BiquadFilter midLp1x;
-
-        HarmonicBandState full4x;
-        HarmonicBandState low4x;
-        HarmonicBandState mid4x;
-        BiquadFilter lowLp4x;
-        BiquadFilter midHp4x;
-        BiquadFilter midLp4x;
+        RateDomainState domain1x;
+        RateDomainState domain4x;
 
         // Optional output Tube EQ filters (1x rate)
         BiquadFilter hpFilter;
@@ -180,22 +254,8 @@ private:
 
         void reset() noexcept {
             oversampler.reset();
-            rmsSq1_1x = 0.0;
-            rmsSq2_1x = 0.0;
-            rmsSq1_4x = 0.0;
-            rmsSq2_4x = 0.0;
-            full1x.reset();
-            low1x.reset();
-            mid1x.reset();
-            lowLp1x.reset();
-            midHp1x.reset();
-            midLp1x.reset();
-            full4x.reset();
-            low4x.reset();
-            mid4x.reset();
-            lowLp4x.reset();
-            midHp4x.reset();
-            midLp4x.reset();
+            domain1x.reset();
+            domain4x.reset();
             hpFilter.reset();
             lowShelf.reset();
             highShelf.reset();
@@ -226,15 +286,9 @@ private:
                                         double& outH2, double& outH3, double& outH4, double& outH5) noexcept;
 
     SampleBreakdown processNonlinearSample(double x,
-                                           double& rmsSq1,
-                                           double& rmsSq2,
-                                           HarmonicBandState& fullBand,
-                                           HarmonicBandState& lowBand,
-                                           HarmonicBandState& midBand,
-                                           BiquadFilter& lowLp,
-                                           BiquadFilter& midHp,
-                                           BiquadFilter& midLp,
+                                           RateDomainState& dom,
                                            double rmsAlpha,
+                                           double silkAlpha,
                                            double k2, double k3, double k4, double k5,
                                            double autoGain,
                                            double mix,
@@ -251,6 +305,8 @@ private:
     double smoothCoeff_ = 0.01;
     double rmsAlpha1x_ = 0.001;
     double rmsAlpha4x_ = 0.00025;
+    double silkAlpha1x_ = 0.4;
+    double silkAlpha4x_ = 0.12;
 
     double lastEqWarmth_ = -1.0;
     std::vector<ChannelState> channels_;

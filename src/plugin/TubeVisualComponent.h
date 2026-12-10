@@ -66,9 +66,9 @@ public:
         float targetBrightness = 0.0f;
         if (!params.bypassed) {
             const float activeMix = 0.16f + 0.84f * params.mix;
-            // Nonlinear perceptual curve so hi-fi 15-25% Drive has a warm, inviting tungsten glow,
+            // Nonlinear perceptual curve so hi-fi 25-45% Drive has a warm, inviting tungsten glow,
             // while cranking Drive toward 100% blazes dramatically brighter!
-            const float driveVis = std::pow(juce::jlimit(0.0f, 1.0f, params.drive), 0.55f);
+            const float driveVis = std::pow(juce::jlimit(0.0f, 1.0f, params.drive), 0.72f);
             const float driveContribution = 0.22f + 0.52f * driveVis;
             const float harmContribution  = 0.28f * totalHarm * (0.45f + 0.55f * driveVis);
             const float warmthBoost       = params.tubeEqEnabled ? (0.07f * params.warmth) : 0.0f;

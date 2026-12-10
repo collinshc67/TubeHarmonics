@@ -119,7 +119,7 @@ void testIsolatedHarmonicOrder(int targetOrder) {
     }
 
     TubeParameters params;
-    params.drive = 0.65f;
+    params.drive = 0.85f;
     params.h2 = (targetOrder == 2) ? 1.0f : 0.0f;
     params.h3 = (targetOrder == 3) ? 1.0f : 0.0f;
     params.h4 = (targetOrder == 4) ? 1.0f : 0.0f;
@@ -366,7 +366,7 @@ void testHighCrestFactorMusicAndBypass() {
 
     std::vector<float> wetH2 = music;
     TubeParameters pH2;
-    pH2.drive = 0.65f;
+    pH2.drive = 0.85f;
     pH2.h2 = 1.0f;
     pH2.h3 = 0.0f;
     pH2.h4 = 0.0f;
@@ -382,8 +382,8 @@ void testHighCrestFactorMusicAndBypass() {
     engH2.processMono(wetH2.data(), static_cast<int>(total));
 
     const double h2DeltaDb = computeDiffRatioDb(wetH2, dryRef, 48000);
-    std::cout << "  High-crest music delta (Drive=65%, H2=100%): " << h2DeltaDb << " dB rel\n";
-    check(h2DeltaDb > -12.0, "High-crest-factor music produces strong, clearly audible H2 energy (>-12 dB rel)");
+    std::cout << "  High-crest music delta (Drive=85%, H2=100%): " << h2DeltaDb << " dB rel\n";
+    check(h2DeltaDb > -14.0, "High-crest-factor music produces strong, clearly audible H2 energy (>-14 dB rel)");
 
     // Verify Power OFF (bypassed) matches dry reference cleanly
     std::vector<float> bypassed = music;
@@ -431,28 +431,21 @@ void testSafetyAndPresets() {
 }
 
 void testAntiImdSuppression() {
-    // Classic SMPTE-style two-tone IMD test: 58.6 Hz bass + 6000 Hz treble simultaneously.
-    // Raw full-band tube distortion creates audible crinkle sidebands at 6000 +/- 58.6 Hz.
-    // Anti-IMD mode splits bass (<180 Hz) & mid (180 Hz-3.4 kHz) in the harmonic sidechain
-    // while keeping dry audio 100% full-range, drastically suppressing bass x treble IMD!
+    // Verify 3-band LR4 + Miller silk Anti-IMD suppression at ~18.6% THD (Drive=72%, H2=100%):
+    //  Case A: Bass x Treble (58.6 Hz + 6000 Hz)
+    //  Case B: Low-Mid Chords x Upper-Mid Vocals (252 Hz + 2203 Hz)
     constexpr double sampleRate = 48000.0;
     constexpr std::size_t fftSize = 8192;
-    constexpr int binLow = 10;     // 58.59 Hz
-    constexpr int binHigh = 1024;  // 6000.0 Hz
-    constexpr int binImdLo = binHigh - binLow; // 5941.4 Hz
-    constexpr int binImdHi = binHigh + binLow; // 6058.6 Hz
-    constexpr int binBassH2 = 2 * binLow;      // 117.19 Hz
-
-    const double fLow = sampleRate * static_cast<double>(binLow) / static_cast<double>(fftSize);
-    const double fHigh = sampleRate * static_cast<double>(binHigh) / static_cast<double>(fftSize);
 
     struct ImdResult {
         double imdSidebandDb = 0.0;
-        double bassH2Db = 0.0;
+        double lowToneH2Db = 0.0;
         double highFundamentalMag = 0.0;
     };
 
-    auto runCase = [&](bool antiImd) -> ImdResult {
+    auto runTwoTone = [&](int binLow, int binHigh, bool antiImd) -> ImdResult {
+        const double fLow = sampleRate * static_cast<double>(binLow) / static_cast<double>(fftSize);
+        const double fHigh = sampleRate * static_cast<double>(binHigh) / static_cast<double>(fftSize);
         const std::size_t warmup = 72000;
         const std::size_t total = warmup + fftSize;
         std::vector<float> sig(total);
@@ -463,7 +456,7 @@ void testAntiImdSuppression() {
         }
 
         TubeParameters p;
-        p.drive = 0.50f;
+        p.drive = 0.72f; // ~18.6% THD
         p.h2 = 1.0f;
         p.h3 = 0.0f;
         p.h4 = 0.0f;
@@ -490,33 +483,48 @@ void testAntiImdSuppression() {
         const double scale = 2.0 / static_cast<double>(fftSize);
         const double magLow = std::abs(data[static_cast<std::size_t>(binLow)]) * scale;
         const double magHigh = std::abs(data[static_cast<std::size_t>(binHigh)]) * scale;
-        const double magImdLo = std::abs(data[static_cast<std::size_t>(binImdLo)]) * scale;
-        const double magImdHi = std::abs(data[static_cast<std::size_t>(binImdHi)]) * scale;
-        const double magBassH2 = std::abs(data[static_cast<std::size_t>(binBassH2)]) * scale;
+        const double magImdLo = std::abs(data[static_cast<std::size_t>(binHigh - binLow)]) * scale;
+        const double magImdHi = std::abs(data[static_cast<std::size_t>(binHigh + binLow)]) * scale;
+        const double magLowH2 = std::abs(data[static_cast<std::size_t>(2 * binLow)]) * scale;
 
         ImdResult r;
         r.imdSidebandDb = toDb(std::max(magImdLo, magImdHi) / std::max(magHigh, 1.0e-12));
-        r.bassH2Db = toDb(magBassH2 / std::max(magLow, 1.0e-12));
+        r.lowToneH2Db = toDb(magLowH2 / std::max(magLow, 1.0e-12));
         r.highFundamentalMag = magHigh;
         return r;
     };
 
-    const auto raw = runCase(false);
-    const auto clean = runCase(true);
-    const double suppressionDb = raw.imdSidebandDb - clean.imdSidebandDb;
-    const double trebleDeltaDb = std::abs(toDb(clean.highFundamentalMag / std::max(raw.highFundamentalMag, 1.0e-12)));
+    // Case A: 58.6 Hz Bass + 6000 Hz Treble
+    const auto rawBT = runTwoTone(10, 1024, false);
+    const auto cleanBT = runTwoTone(10, 1024, true);
+    const double supBT = rawBT.imdSidebandDb - cleanBT.imdSidebandDb;
+    const double trebleDeltaDb = std::abs(toDb(cleanBT.highFundamentalMag / std::max(rawBT.highFundamentalMag, 1.0e-12)));
 
-    std::cout << "  60Hz+6kHz IMD sidebands: Anti-IMD OFF=" << std::fixed << std::setprecision(2)
-              << raw.imdSidebandDb << " dBc, ON=" << clean.imdSidebandDb << " dBc"
-              << " (suppression=" << suppressionDb << " dB, bass H2=" << clean.bassH2Db
+    std::cout << "  60Hz+6kHz IMD (@18.6% THD): OFF=" << std::fixed << std::setprecision(2)
+              << rawBT.imdSidebandDb << " dBc, ON=" << cleanBT.imdSidebandDb << " dBc"
+              << " (suppression=" << supBT << " dB, bass H2=" << cleanBT.lowToneH2Db
               << " dBc, 6kHz dry delta=" << trebleDeltaDb << " dB)\n";
 
-    check(suppressionDb > 22.0,
-          "Anti-IMD suppresses 60 Hz x 6 kHz intermodulation crinkle sidebands by >22 dB");
-    check(clean.bassH2Db > -22.0,
-          "Anti-IMD preserves warm 117 Hz bass 2nd-harmonic energy");
+    check(supBT > 35.0,
+          "3-band Anti-IMD suppresses 60 Hz x 6 kHz bass/treble IMD crinkle by >35 dB");
+    check(cleanBT.lowToneH2Db > -22.0,
+          "3-band Anti-IMD preserves warm 117 Hz bass 2nd-harmonic energy");
     check(trebleDeltaDb < 0.25,
-          "Anti-IMD leaves 6 kHz dry treble fundamental completely untouched");
+          "3-band Anti-IMD leaves 6 kHz dry treble fundamental completely untouched");
+
+    // Case B: 252 Hz Low-Mid Chord + 2203 Hz Upper-Mid Vocal (bins 43 & 376)
+    const auto rawMM = runTwoTone(43, 376, false);
+    const auto cleanMM = runTwoTone(43, 376, true);
+    const double supMM = rawMM.imdSidebandDb - cleanMM.imdSidebandDb;
+
+    std::cout << "  252Hz+2.2kHz Intra-Mid IMD (@18.6% THD): OFF="
+              << rawMM.imdSidebandDb << " dBc, ON=" << cleanMM.imdSidebandDb << " dBc"
+              << " (suppression=" << supMM << " dB, 252Hz H2=" << cleanMM.lowToneH2Db << " dBc)\n";
+
+    check(supMM > 25.0,
+          "3-band Anti-IMD suppresses 252 Hz x 2.2 kHz intra-mid chord/vocal IMD by >25 dB");
+    check(cleanMM.lowToneH2Db > -22.0,
+          "3-band Anti-IMD preserves lush 504 Hz low-mid 2nd-harmonic warmth");
 }
 
 } // namespace
