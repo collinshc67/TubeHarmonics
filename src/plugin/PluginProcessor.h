@@ -68,17 +68,26 @@ public:
     float getOutputLevelR() const noexcept { return outputLevelR_.load(std::memory_order_relaxed); }
     double getHostSampleRate() const noexcept { return currentSampleRate_.load(std::memory_order_relaxed); }
 
+    struct SpectrumFrame {
+        float combined = 0.0f;
+        float primary = 0.0f;
+        float h2 = 0.0f;
+        float h3 = 0.0f;
+        float h4 = 0.0f;
+        float h5 = 0.0f;
+    };
+
     /**
-     * Drains newly processed mono-summed audio samples into dest for the UI's FFT display.
-     * Returns the number of samples copied.
+     * Drains newly processed mono-summed output & separated per-order harmonic frames
+     * into dest for the UI's live FFT display. Returns the number of frames copied.
      */
-    int popSpectrumSamples(float* dest, int maxCount) noexcept;
+    int popSpectrumFrames(SpectrumFrame* dest, int maxCount) noexcept;
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
 private:
     void handleAsyncUpdate() override;
-    void pushSpectrumSamples(const juce::AudioBuffer<float>& buffer) noexcept;
+    void pushSpectrumFrames(const juce::AudioBuffer<float>& buffer, int numSamples) noexcept;
     void syncEngineParameters() noexcept;
 
     juce::AudioProcessorValueTreeState apvts_;
@@ -108,10 +117,17 @@ private:
     std::atomic<float> outputLevelL_{ 0.0f };
     std::atomic<float> outputLevelR_{ 0.0f };
 
-    // Lock-free SPSC ring buffer for real-time FFT spectrum visualization
+    // Pre-allocated real-time safe tap scratch buffers (sized in prepareToPlay)
+    std::vector<float> tapPrimary_;
+    std::vector<float> tapH2_;
+    std::vector<float> tapH3_;
+    std::vector<float> tapH4_;
+    std::vector<float> tapH5_;
+
+    // Lock-free SPSC ring buffer for real-time combined + 5-order FFT spectrum visualization
     static constexpr int kFifoCapacity = 8192;
     juce::AbstractFifo spectrumFifo_{ kFifoCapacity };
-    std::array<float, kFifoCapacity> spectrumBuffer_{};
+    std::array<SpectrumFrame, kFifoCapacity> spectrumBuffer_{};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TubeHarmonicsAudioProcessor)
 };

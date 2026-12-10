@@ -226,9 +226,10 @@ public:
         g.setColour(isOn ? Palette::evenAmber.withAlpha(0.85f) : Palette::panelBorder);
         g.drawRoundedRectangle(pillBounds, 6.0f, 1.2f);
 
-        // LED indicator dot
-        const float dotR = 3.5f;
-        const float dotX = pillBounds.getX() + 11.0f;
+        // LED indicator dot (adapts cleanly for compact chart pills)
+        const bool compact = pillBounds.getHeight() < 23.0f;
+        const float dotR = compact ? 2.6f : 3.5f;
+        const float dotX = pillBounds.getX() + (compact ? 9.0f : 11.0f);
         const float dotY = pillBounds.getCentreY();
         if (isOn) {
             g.setColour(Palette::evenAmber.withAlpha(0.35f));
@@ -240,9 +241,9 @@ public:
         g.fillEllipse(dotX - dotR, dotY - dotR, dotR * 2.0f, dotR * 2.0f);
 
         g.setColour(isOn ? Palette::textPrimary : Palette::textMuted);
-        g.setFont(juce::Font(juce::FontOptions().withHeight(12.0f).withStyle("Bold")));
+        g.setFont(juce::Font(juce::FontOptions().withHeight(compact ? 10.5f : 12.0f).withStyle("Bold")));
         g.drawText(button.getButtonText(),
-                   pillBounds.withTrimmedLeft(19.0f).withTrimmedRight(6.0f),
+                   pillBounds.withTrimmedLeft(compact ? 15.0f : 19.0f).withTrimmedRight(5.0f),
                    juce::Justification::centred, false);
     }
 

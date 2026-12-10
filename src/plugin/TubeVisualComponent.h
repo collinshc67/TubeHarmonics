@@ -306,13 +306,13 @@ private:
 
     static const TubeMeta& getMeta(TubeModel m) noexcept {
         static constexpr std::array<TubeMeta, kNumModels> kMeta = {{
-            { "300B",   "SET TRIODE",       0.498f, 0.587f, false },
-            { "EL34",   "POWER PENTODE",    0.495f, 0.430f, true  },
-            { "KT88",   "PUSH-PULL BEAM",   0.496f, 0.531f, true  },
-            { "12AX7",  "MINI DUAL TRIODE", 0.500f, 0.577f, false },
-            { "2A3",    "PURE EVEN TRIODE", 0.507f, 0.467f, false },
-            { "6L6GC",  "PURE ODD BEAM",    0.496f, 0.546f, true  },
-            { "6SN7GT", "STUDIO TRIODE",    0.505f, 0.430f, false }
+            { "300B",   "SINGLE-ENDED TRIODE",     0.498f, 0.587f, false },
+            { "EL34",   "SINGLE-ENDED PENTODE",    0.495f, 0.430f, true  },
+            { "KT88",   "PUSH-PULL TETRODE",       0.496f, 0.531f, true  },
+            { "12AX7",  "DUAL-TRIODE PREAMP",      0.500f, 0.577f, false },
+            { "2A3",    "DIRECT-HEATED TRIODE",    0.507f, 0.467f, false },
+            { "6L6GC",  "PUSH-PULL BEAM TETRODE",  0.496f, 0.546f, true  },
+            { "6SN7GT", "DUAL-TRIODE LINE STAGE",  0.505f, 0.430f, false }
         }};
         return kMeta[static_cast<std::size_t>(m)];
     }

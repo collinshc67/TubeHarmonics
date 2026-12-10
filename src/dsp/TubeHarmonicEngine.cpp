@@ -32,8 +32,10 @@ void TubeHarmonicEngine::prepare(double sampleRate, int /*maxBlockSize*/, int nu
     rmsAlpha4x_ = onePoleAlpha(sampleRate_ * 4.0, 0.065);
 
     for (auto& ch : channels_) {
-        ch.dcBlocker1x.prepare(sampleRate_, 10.0);
-        ch.dcBlocker4x.prepare(sampleRate_ * 4.0, 10.0);
+        ch.dcH2_1x.prepare(sampleRate_, 10.0);
+        ch.dcH4_1x.prepare(sampleRate_, 10.0);
+        ch.dcH2_4x.prepare(sampleRate_ * 4.0, 10.0);
+        ch.dcH4_4x.prepare(sampleRate_ * 4.0, 10.0);
         ch.reset();
     }
 
@@ -102,13 +104,15 @@ double TubeHarmonicEngine::softPlateCeiling(double v) noexcept {
     return (v >= 0.0) ? shaped : -shaped;
 }
 
-double TubeHarmonicEngine::processNonlinearSample(double x,
-                                                  ChannelState& ch,
-                                                  DCBlocker& dcBlocker,
-                                                  double rmsAlpha,
-                                                  double k2, double k3, double k4, double k5,
-                                                  double autoGain,
-                                                  double mix) noexcept {
+TubeHarmonicEngine::SampleBreakdown TubeHarmonicEngine::processNonlinearSample(
+    double x,
+    ChannelState& ch,
+    DCBlocker& dcH2,
+    DCBlocker& dcH4,
+    double rmsAlpha,
+    double k2, double k3, double k4, double k5,
+    double autoGain,
+    double mix) noexcept {
     // Update dual-pole RMS^2 tracker (very low ripple on steady tones, ignores momentary peak spikes)
     const double x2 = x * x;
     ch.rmsSq1 += rmsAlpha * (x2 - ch.rmsSq1);
@@ -118,41 +122,39 @@ double TubeHarmonicEngine::processNonlinearSample(double x,
 
     // Smooth noise-floor gate (well below -60 dBFS) so silence produces exact zero
     const double gate = r / (r + 1.0e-4);
+    const double scale = r * gate;
 
     // Normalize against musical RMS and softly bound transient peaks so real music drives T2..T5 strongly
     const double u = softUnitBound(x / r);
     const double u2 = u * u;
     const double u3 = u2 * u;
 
-    // Zero-at-origin Chebyshev harmonic terms for u = sin(theta):
-    //   H2: 2u^2             = 1 - cos(2*theta)  (DC removed by DCBlocker -> pure 2nd harmonic)
-    //   H3: -(4u^3 - 3u)     = +sin(3*theta)     (pure 3rd harmonic, zero fundamental shift)
-    //   H4: 8u^4 - 8u^2      = cos(4*theta) - 1  (DC removed by DCBlocker -> pure 4th harmonic)
-    //   H5: 16u^5 - 20u^3+5u = +sin(5*theta)     (pure 5th harmonic, zero fundamental shift)
-    double harm = 0.0;
-    if (k2 > 1.0e-7) {
-        harm += k2 * (2.0 * u2);
-    }
-    if (k3 > 1.0e-7) {
-        harm += k3 * (3.0 * u - 4.0 * u3);
-    }
-    if (k4 > 1.0e-7) {
-        const double u4 = u2 * u2;
-        harm += k4 * (8.0 * u4 - 8.0 * u2);
-    }
-    if (k5 > 1.0e-7) {
-        const double u5 = u3 * u2;
-        harm += k5 * (16.0 * u5 - 20.0 * u3 + 5.0 * u);
-    }
+    // Zero-at-origin Chebyshev harmonic terms (DC-blocked separately for even orders so each order is isolated)
+    const double rawH2 = (k2 > 1.0e-7) ? (k2 * (2.0 * u2) * scale) : 0.0;
+    const double rawH4 = (k4 > 1.0e-7) ? (k4 * (8.0 * u2 * u2 - 8.0 * u2) * scale) : 0.0;
 
-    // Scale harmonic residual back to signal RMS and strip even-order DC offset
-    const double harmDelta = dcBlocker.processSample(harm * r * gate);
+    const double d2 = dcH2.processSample(rawH2);
+    const double d3 = (k3 > 1.0e-7) ? (k3 * (3.0 * u - 4.0 * u3) * scale) : 0.0;
+    const double d4 = dcH4.processSample(rawH4);
+    const double d5 = (k5 > 1.0e-7) ? (k5 * (16.0 * u3 * u2 - 20.0 * u3 + 5.0 * u) * scale) : 0.0;
+
+    const double harmDelta = d2 + d3 + d4 + d5;
 
     // Combine fundamental + harmonics, apply Parseval auto-gain, then soft plate ceiling
     const double wet = softPlateCeiling((x + harmDelta) * autoGain);
 
     // Phase-coherent dry/wet blend inside the same rate domain (zero comb filtering)
-    return x + mix * (wet - x);
+    const double out = x + mix * (wet - x);
+
+    const double harmScale = mix * autoGain;
+    SampleBreakdown res;
+    res.output  = out;
+    res.primary = x * (1.0 - mix + mix * autoGain);
+    res.h2      = d2 * harmScale;
+    res.h3      = d3 * harmScale;
+    res.h4      = d4 * harmScale;
+    res.h5      = d5 * harmScale;
+    return res;
 }
 
 void TubeHarmonicEngine::updateTubeEqFilters(double effectiveWarmth) noexcept {
@@ -188,7 +190,10 @@ void TubeHarmonicEngine::updateTubeEqFilters(double effectiveWarmth) noexcept {
     }
 }
 
-void TubeHarmonicEngine::process(float* const* channelData, int numChannels, int numSamples) noexcept {
+void TubeHarmonicEngine::process(float* const* channelData,
+                                 int numChannels,
+                                 int numSamples,
+                                 const HarmonicTapBuffers* taps) noexcept {
     if (channelData == nullptr || numChannels <= 0 || numSamples <= 0) {
         return;
     }
@@ -230,6 +235,9 @@ void TubeHarmonicEngine::process(float* const* channelData, int numChannels, int
     }
 
     const bool useOversampling = targetParams_.oversampling4x;
+    const bool writeTaps = (taps != nullptr && taps->primary != nullptr && taps->h2 != nullptr
+                            && taps->h3 != nullptr && taps->h4 != nullptr && taps->h5 != nullptr);
+    const double invChannels = 1.0 / static_cast<double>(activeChannels);
 
     for (int n = 0; n < numSamples; ++n) {
         // Smooth parameters once per sample across all channels
@@ -249,6 +257,12 @@ void TubeHarmonicEngine::process(float* const* channelData, int numChannels, int
 
         const bool applyEq = smoothed_.eqWarmth > 1.0e-4;
 
+        double tapSumP = 0.0;
+        double tapSum2 = 0.0;
+        double tapSum3 = 0.0;
+        double tapSum4 = 0.0;
+        double tapSum5 = 0.0;
+
         for (int chIdx = 0; chIdx < activeChannels; ++chIdx) {
             auto& ch = channels_[static_cast<std::size_t>(chIdx)];
             double x = static_cast<double>(channelData[chIdx][n]);
@@ -262,18 +276,42 @@ void TubeHarmonicEngine::process(float* const* channelData, int numChannels, int
             if (useOversampling) {
                 std::array<double, 4> buf4x{};
                 ch.oversampler.upsample(x, buf4x);
+                double pAvg = 0.0, h2Avg = 0.0, h3Avg = 0.0, h4Avg = 0.0, h5Avg = 0.0;
                 for (double& s : buf4x) {
-                    s = processNonlinearSample(s, ch, ch.dcBlocker4x,
-                                               rmsAlpha4x_,
-                                               smoothed_.k2, smoothed_.k3, smoothed_.k4, smoothed_.k5,
-                                               smoothed_.autoGain, smoothed_.mix);
+                    const auto br = processNonlinearSample(s, ch, ch.dcH2_4x, ch.dcH4_4x,
+                                                           rmsAlpha4x_,
+                                                           smoothed_.k2, smoothed_.k3, smoothed_.k4, smoothed_.k5,
+                                                           smoothed_.autoGain, smoothed_.mix);
+                    s = br.output;
+                    if (writeTaps) {
+                        pAvg  += br.primary;
+                        h2Avg += br.h2;
+                        h3Avg += br.h3;
+                        h4Avg += br.h4;
+                        h5Avg += br.h5;
+                    }
                 }
                 y = ch.oversampler.downsample(buf4x);
+                if (writeTaps) {
+                    tapSumP += 0.25 * pAvg;
+                    tapSum2 += 0.25 * h2Avg;
+                    tapSum3 += 0.25 * h3Avg;
+                    tapSum4 += 0.25 * h4Avg;
+                    tapSum5 += 0.25 * h5Avg;
+                }
             } else {
-                y = processNonlinearSample(x, ch, ch.dcBlocker1x,
-                                           rmsAlpha1x_,
-                                           smoothed_.k2, smoothed_.k3, smoothed_.k4, smoothed_.k5,
-                                           smoothed_.autoGain, smoothed_.mix);
+                const auto br = processNonlinearSample(x, ch, ch.dcH2_1x, ch.dcH4_1x,
+                                                       rmsAlpha1x_,
+                                                       smoothed_.k2, smoothed_.k3, smoothed_.k4, smoothed_.k5,
+                                                       smoothed_.autoGain, smoothed_.mix);
+                y = br.output;
+                if (writeTaps) {
+                    tapSumP += br.primary;
+                    tapSum2 += br.h2;
+                    tapSum3 += br.h3;
+                    tapSum4 += br.h4;
+                    tapSum5 += br.h5;
+                }
             }
 
             if (applyEq) {
@@ -289,6 +327,15 @@ void TubeHarmonicEngine::process(float* const* channelData, int numChannels, int
                 y = 0.0;
             }
             channelData[chIdx][n] = static_cast<float>(y);
+        }
+
+        if (writeTaps) {
+            const double tapScale = invChannels * smoothed_.outGain;
+            taps->primary[n] = static_cast<float>(tapSumP * tapScale);
+            taps->h2[n]      = static_cast<float>(tapSum2 * tapScale);
+            taps->h3[n]      = static_cast<float>(tapSum3 * tapScale);
+            taps->h4[n]      = static_cast<float>(tapSum4 * tapScale);
+            taps->h5[n]      = static_cast<float>(tapSum5 * tapScale);
         }
     }
 }
@@ -366,38 +413,38 @@ HarmonicReadout TubeHarmonicEngine::computeHarmonicReadout(const TubeParameters&
 const std::vector<TubePreset>& TubeHarmonicEngine::getFactoryPresets() {
     static const std::vector<TubePreset> presets = {
         {
-            "300B Triode (SET)",
-            "Classic Single-Ended Triode: silky 2nd-harmonic warmth (~4.5% THD)",
+            "300B - Single-Ended Triode",
+            "Single-ended triode stage: silky 2nd-harmonic warmth (~4.5% THD)",
             TubeParameters{ 0.20f, 0.85f, 0.06f, 0.05f, 0.00f, 1.0f, 0.0f, 0.35f, true, true, true, false }
         },
         {
-            "EL34 Pentode",
-            "British pentode richness: balanced 2nd & 3rd presence (~5.1% THD)",
+            "EL34 - Single-Ended Pentode",
+            "Single-ended pentode stage: balanced 2nd & 3rd presence (~5.1% THD)",
             TubeParameters{ 0.23f, 0.45f, 0.70f, 0.15f, 0.10f, 1.0f, 0.0f, 0.30f, true, true, true, false }
         },
         {
-            "KT88 Push-Pull",
-            "Symmetrical Class-AB push-pull power amp: tight odd harmonics (~4.4% THD)",
+            "KT88 - Push-Pull Tetrode",
+            "Push-pull beam tetrode stage: tight odd harmonics (~4.4% THD)",
             TubeParameters{ 0.22f, 0.08f, 0.80f, 0.04f, 0.20f, 1.0f, 0.0f, 0.25f, true, true, true, false }
         },
         {
-            "12AX7 Preamp Warmth",
-            "Clean audiophile tube preamp glow for everyday listening (~2.4% THD)",
+            "12AX7 - Dual-Triode Preamp",
+            "Dual-triode preamp stage: clean audiophile glow (~2.4% THD)",
             TubeParameters{ 0.15f, 0.70f, 0.18f, 0.05f, 0.00f, 1.0f, 0.0f, 0.25f, true, true, true, false }
         },
         {
-            "Pure 2nd Harmonic (Even)",
-            "Isolated 2nd-order even harmonic generator, flat EQ (~6.6% THD)",
+            "2A3 - Direct-Heated Triode",
+            "Direct-heated triode stage: isolated 2nd-order even harmonic (~6.6% THD)",
             TubeParameters{ 0.23f, 1.00f, 0.00f, 0.00f, 0.00f, 1.0f, 0.0f, 0.00f, false, true, true, false }
         },
         {
-            "Pure 3rd Harmonic (Odd)",
-            "Isolated 3rd-order odd harmonic generator, flat EQ (~5.3% THD)",
+            "6L6GC - Push-Pull Beam Tetrode",
+            "Push-pull beam tetrode stage: isolated 3rd-order odd harmonic (~5.3% THD)",
             TubeParameters{ 0.22f, 0.00f, 1.00f, 0.00f, 0.00f, 1.0f, 0.0f, 0.00f, false, true, true, false }
         },
         {
-            "Mastering Polish",
-            "Ultra-subtle tube cohesion and analog glue (~0.9% THD)",
+            "6SN7GT - Dual-Triode Line Stage",
+            "Dual-triode line stage: ultra-subtle studio cohesion (~0.9% THD)",
             TubeParameters{ 0.11f, 0.40f, 0.35f, 0.05f, 0.05f, 0.90f, 0.0f, 0.15f, true, true, true, false }
         }
     };

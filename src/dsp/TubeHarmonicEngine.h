@@ -41,16 +41,29 @@ struct HarmonicReadout {
 };
 
 /**
+ * Optional mono tap buffers filled during process() with the exact separated
+ * output components (Primary fundamental + 2nd, 3rd, 4th, 5th harmonic streams)
+ * for multi-line real-time FFT spectrum visualization.
+ */
+struct HarmonicTapBuffers {
+    float* primary = nullptr;
+    float* h2 = nullptr;
+    float* h3 = nullptr;
+    float* h4 = nullptr;
+    float* h5 = nullptr;
+};
+
+/**
  * Pure C++17 vacuum tube amplifier harmonic emulator DSP engine.
  *
  * Uses RMS-normalized orthogonal Chebyshev harmonic synthesis (T2..T5) with:
  * - Independent 2nd, 3rd, 4th, and 5th harmonic order control
  * - Real-music RMS normalization + soft unit bounding (avoids crest-factor crushing)
  * - 4x elliptic polyphase IIR oversampling (>106 dB aliasing rejection)
- * - Double-precision DC blocker stripping even-order DC offset
+ * - Double-precision DC blockers stripping even-order DC offset per order
  * - Parseval-exact RMS auto-gain compensation
  * - Optional vacuum-tube transformer EQ voicing (warm low-shelf + smooth high roll-off)
- * - Phase-coherent dry/wet mixing & click-free bypass
+ * - Phase-coherent dry/wet mixing & click-free power bypass
  */
 class TubeHarmonicEngine {
 public:
@@ -71,8 +84,12 @@ public:
 
     /**
      * Process an array of channel pointers in-place (float buffers, standard DAW/AU format).
+     * Optionally populates mono-averaged per-order tap buffers for live multi-line FFT display.
      */
-    void process(float* const* channelData, int numChannels, int numSamples) noexcept;
+    void process(float* const* channelData,
+                 int numChannels,
+                 int numSamples,
+                 const HarmonicTapBuffers* taps = nullptr) noexcept;
 
     /**
      * Convenience overload for single-channel processing (tests / mono).
@@ -101,10 +118,21 @@ public:
     static const std::vector<TubePreset>& getFactoryPresets();
 
 private:
+    struct SampleBreakdown {
+        double output = 0.0;
+        double primary = 0.0;
+        double h2 = 0.0;
+        double h3 = 0.0;
+        double h4 = 0.0;
+        double h5 = 0.0;
+    };
+
     struct ChannelState {
         Oversampler4x oversampler;
-        DCBlocker dcBlocker1x;
-        DCBlocker dcBlocker4x;
+        DCBlocker dcH2_1x;
+        DCBlocker dcH4_1x;
+        DCBlocker dcH2_4x;
+        DCBlocker dcH4_4x;
         BiquadFilter hpFilter;
         BiquadFilter lowShelf;
         BiquadFilter highShelf;
@@ -115,8 +143,10 @@ private:
 
         void reset() noexcept {
             oversampler.reset();
-            dcBlocker1x.reset();
-            dcBlocker4x.reset();
+            dcH2_1x.reset();
+            dcH4_1x.reset();
+            dcH2_4x.reset();
+            dcH4_4x.reset();
             hpFilter.reset();
             lowShelf.reset();
             highShelf.reset();
@@ -141,13 +171,14 @@ private:
     static double softUnitBound(double v) noexcept;
     static double softPlateCeiling(double v) noexcept;
 
-    double processNonlinearSample(double x,
-                                  ChannelState& ch,
-                                  DCBlocker& dcBlocker,
-                                  double rmsAlpha,
-                                  double k2, double k3, double k4, double k5,
-                                  double autoGain,
-                                  double mix) noexcept;
+    SampleBreakdown processNonlinearSample(double x,
+                                           ChannelState& ch,
+                                           DCBlocker& dcH2,
+                                           DCBlocker& dcH4,
+                                           double rmsAlpha,
+                                           double k2, double k3, double k4, double k5,
+                                           double autoGain,
+                                           double mix) noexcept;
 
     void updateTubeEqFilters(double effectiveWarmth) noexcept;
 

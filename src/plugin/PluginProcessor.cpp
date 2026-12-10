@@ -111,8 +111,15 @@ void TubeHarmonicsAudioProcessor::prepareToPlay(double sampleRate, int samplesPe
     lastReportedLatency_ = latency;
     setLatencySamples(latency);
 
+    const std::size_t scratchSize = static_cast<std::size_t>(std::max(samplesPerBlock, 4096));
+    tapPrimary_.assign(scratchSize, 0.0f);
+    tapH2_.assign(scratchSize, 0.0f);
+    tapH3_.assign(scratchSize, 0.0f);
+    tapH4_.assign(scratchSize, 0.0f);
+    tapH5_.assign(scratchSize, 0.0f);
+
     spectrumFifo_.reset();
-    spectrumBuffer_.fill(0.0f);
+    spectrumBuffer_.fill(SpectrumFrame{});
 }
 
 void TubeHarmonicsAudioProcessor::releaseResources() {
@@ -177,7 +184,18 @@ void TubeHarmonicsAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         triggerAsyncUpdate();
     }
 
-    engine_.process(buffer.getArrayOfWritePointers(), totalNumOutputChannels, numSamples);
+    const bool canTap = (static_cast<std::size_t>(numSamples) <= tapPrimary_.size());
+    dsp::HarmonicTapBuffers taps;
+    if (canTap) {
+        taps.primary = tapPrimary_.data();
+        taps.h2      = tapH2_.data();
+        taps.h3      = tapH3_.data();
+        taps.h4      = tapH4_.data();
+        taps.h5      = tapH5_.data();
+    }
+
+    engine_.process(buffer.getArrayOfWritePointers(), totalNumOutputChannels, numSamples,
+                    canTap ? &taps : nullptr);
 
     // Output metering
     const float outL = measurePeak(buffer, 0);
@@ -185,8 +203,10 @@ void TubeHarmonicsAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     outputLevelL_.store(outL, std::memory_order_relaxed);
     outputLevelR_.store(outR, std::memory_order_relaxed);
 
-    // Push mono-summed output into lock-free FIFO for UI FFT display
-    pushSpectrumSamples(buffer);
+    // Push combined output + separated per-order streams into lock-free FIFO for UI FFT display
+    if (canTap) {
+        pushSpectrumFrames(buffer, numSamples);
+    }
 }
 
 void TubeHarmonicsAudioProcessor::handleAsyncUpdate() {
@@ -196,8 +216,7 @@ void TubeHarmonicsAudioProcessor::handleAsyncUpdate() {
     }
 }
 
-void TubeHarmonicsAudioProcessor::pushSpectrumSamples(const juce::AudioBuffer<float>& buffer) noexcept {
-    const int numSamples = buffer.getNumSamples();
+void TubeHarmonicsAudioProcessor::pushSpectrumFrames(const juce::AudioBuffer<float>& buffer, int numSamples) noexcept {
     const int numChannels = buffer.getNumChannels();
     if (numSamples <= 0 || numChannels <= 0) {
         return;
@@ -215,18 +234,28 @@ void TubeHarmonicsAudioProcessor::pushSpectrumSamples(const juce::AudioBuffer<fl
     const float* ch0 = buffer.getReadPointer(0);
     const float* ch1 = (numChannels > 1) ? buffer.getReadPointer(1) : ch0;
 
-    for (int i = 0; i < size1; ++i) {
-        spectrumBuffer_[static_cast<std::size_t>(start1 + i)] = 0.5f * (ch0[i] + ch1[i]);
-    }
-    for (int i = 0; i < size2; ++i) {
-        const int srcIdx = size1 + i;
-        spectrumBuffer_[static_cast<std::size_t>(start2 + i)] = 0.5f * (ch0[srcIdx] + ch1[srcIdx]);
-    }
+    auto writeSlice = [&](int dstStart, int srcStart, int count) {
+        for (int i = 0; i < count; ++i) {
+            const int s = srcStart + i;
+            const std::size_t su = static_cast<std::size_t>(s);
+            spectrumBuffer_[static_cast<std::size_t>(dstStart + i)] = SpectrumFrame{
+                0.5f * (ch0[s] + ch1[s]),
+                tapPrimary_[su],
+                tapH2_[su],
+                tapH3_[su],
+                tapH4_[su],
+                tapH5_[su]
+            };
+        }
+    };
+
+    writeSlice(start1, 0, size1);
+    writeSlice(start2, size1, size2);
 
     spectrumFifo_.finishedWrite(size1 + size2);
 }
 
-int TubeHarmonicsAudioProcessor::popSpectrumSamples(float* dest, int maxCount) noexcept {
+int TubeHarmonicsAudioProcessor::popSpectrumFrames(SpectrumFrame* dest, int maxCount) noexcept {
     if (dest == nullptr || maxCount <= 0) {
         return 0;
     }
