@@ -175,8 +175,8 @@ TubeHarmonicsAudioProcessorEditor::TubeHarmonicsAudioProcessorEditor(TubeHarmoni
     tubeEqAttach_     = std::make_unique<ButtonAttachment>(apvts, ParamIDs::tubeEq, tubeEqButton_);
     autoGainAttach_   = std::make_unique<ButtonAttachment>(apvts, ParamIDs::autoGain, autoGainButton_);
 
-    // Spacious window tailored for SoundSource, eqMac Pro, and DAWs with full tube showcase
-    setSize(840, 540);
+    // Heroic proportions tailored for SoundSource, eqMac Pro, and DAWs with full photorealistic tube bay
+    setSize(860, 568);
     startTimerHz(30);
 }
 
@@ -238,14 +238,12 @@ void TubeHarmonicsAudioProcessorEditor::timerCallback() {
                                  : juce::jlimit(0.18f, 1.0f, 0.25f + 0.45f * p.drive + 0.45f * audioEnergy);
     tubeGlow_ += 0.18f * (targetGlow - tubeGlow_);
 
-    // Update interactive glowing tube showcase and FFT spectrum / transfer curve
+    // Update interactive photorealistic glowing tube showcase and FFT spectrum / transfer curve
     tubeVisual_.updateState(p, audioEnergy);
     visualizer_.updateFromAudio();
 
-    // Repaint filament glow and stereo meters
-    repaint(tubeIconArea_);
-    repaint(inMeterArea_);
-    repaint(outMeterArea_);
+    // Repaint chassis light spill, header icon, and stereo meters
+    repaint();
 }
 
 void TubeHarmonicsAudioProcessorEditor::drawVacuumTubeGlow(juce::Graphics& g,
@@ -317,11 +315,24 @@ void TubeHarmonicsAudioProcessorEditor::drawStereoMeter(juce::Graphics& g,
 }
 
 void TubeHarmonicsAudioProcessorEditor::paint(juce::Graphics& g) {
-    // Brushed obsidian chassis background with subtle warm top ambience
-    juce::ColourGradient bgGrad(juce::Colour(0xff19171e), 0.0f, 0.0f,
+    // Brushed obsidian chassis background
+    juce::ColourGradient bgGrad(juce::Colour(0xff17151c), 0.0f, 0.0f,
                                 Palette::chassisDark, 0.0f, static_cast<float>(getHeight()), false);
     g.setGradientFill(bgGrad);
     g.fillAll();
+
+    // Live warm tungsten light spill radiating outward from the glowing tube across the dark faceplate!
+    const float liveGlow = juce::jlimit(0.0f, 1.0f, tubeVisual_.getCurrentGlow());
+    const auto liveCol = tubeVisual_.getCurrentGlowColour();
+    const auto tubeCenter = tubeVisual_.getBounds().getCentre().toFloat();
+
+    if (liveGlow > 0.02f && !tubeVisual_.getBounds().isEmpty()) {
+        const float spillR = 360.0f * (0.75f + 0.35f * liveGlow);
+        juce::ColourGradient chassisSpill(liveCol.withAlpha(0.24f * liveGlow), tubeCenter.x, tubeCenter.y,
+                                          liveCol.withAlpha(0.0f), tubeCenter.x + spillR, tubeCenter.y, true);
+        g.setGradientFill(chassisSpill);
+        g.fillAll();
+    }
 
     // Header bar separator
     g.setColour(Palette::panelBorder.withAlpha(0.8f));
@@ -339,11 +350,33 @@ void TubeHarmonicsAudioProcessorEditor::paint(juce::Graphics& g) {
     g.setFont(juce::Font(juce::FontOptions().withHeight(9.5f).withStyle("Bold")));
     g.drawText("VACUUM TUBE HARMONIC EMULATOR", 56, 31, 220, 14, juce::Justification::left, false);
 
-    // Harmonic Order Mixer panel card
-    g.setColour(Palette::panelBg);
-    g.fillRoundedRectangle(harmonicPanelArea_.toFloat(), 10.0f);
-    g.setColour(Palette::panelBorder);
-    g.drawRoundedRectangle(harmonicPanelArea_.toFloat(), 10.0f, 1.2f);
+    // Harmonic Order Mixer panel card (catches warm grazing light from the tube on its left side!)
+    {
+        const auto hRect = harmonicPanelArea_.toFloat();
+        g.setColour(Palette::panelBg.withAlpha(0.94f));
+        g.fillRoundedRectangle(hRect, 10.0f);
+
+        if (liveGlow > 0.02f) {
+            juce::Graphics::ScopedSaveState clip(g);
+            juce::Path p;
+            p.addRoundedRectangle(hRect, 10.0f);
+            g.reduceClipRegion(p);
+
+            // Soft warm ambient wash bleeding onto the left side of the harmonic mixer bay
+            juce::ColourGradient sideWash(liveCol.withAlpha(0.15f * liveGlow), hRect.getX() - 10.0f, hRect.getCentreY(),
+                                          liveCol.withAlpha(0.0f), hRect.getX() + 190.0f, hRect.getCentreY(), true);
+            g.setGradientFill(sideWash);
+            g.fillRect(hRect);
+        }
+
+        // Grazing metallic border reflection facing the tube
+        juce::ColourGradient borderGrad(Palette::panelBorder.interpolatedWith(liveCol, 0.45f * liveGlow),
+                                        hRect.getX(), hRect.getCentreY(),
+                                        Palette::panelBorder,
+                                        hRect.getX() + 140.0f, hRect.getCentreY(), false);
+        g.setGradientFill(borderGrad);
+        g.drawRoundedRectangle(hRect, 10.0f, 1.2f);
+    }
 
     g.setColour(Palette::textMuted);
     g.setFont(juce::Font(juce::FontOptions().withHeight(10.5f).withStyle("Bold")));
@@ -351,11 +384,31 @@ void TubeHarmonicsAudioProcessorEditor::paint(juce::Graphics& g) {
                harmonicPanelArea_.getX() + 14, harmonicPanelArea_.getY() + 8, 340, 16,
                juce::Justification::left, false);
 
-    // Master Stage panel card
-    g.setColour(Palette::panelBg);
-    g.fillRoundedRectangle(masterPanelArea_.toFloat(), 10.0f);
-    g.setColour(Palette::panelBorder);
-    g.drawRoundedRectangle(masterPanelArea_.toFloat(), 10.0f, 1.2f);
+    // Master Stage panel card (catches warm top-left light spill from the tube bay above it!)
+    {
+        const auto mRect = masterPanelArea_.toFloat();
+        g.setColour(Palette::panelBg.withAlpha(0.95f));
+        g.fillRoundedRectangle(mRect, 10.0f);
+
+        if (liveGlow > 0.02f) {
+            juce::Graphics::ScopedSaveState clip(g);
+            juce::Path p;
+            p.addRoundedRectangle(mRect, 10.0f);
+            g.reduceClipRegion(p);
+
+            juce::ColourGradient topWash(liveCol.withAlpha(0.13f * liveGlow), tubeCenter.x, mRect.getY() - 8.0f,
+                                         liveCol.withAlpha(0.0f), tubeCenter.x + 170.0f, mRect.getBottom() + 20.0f, true);
+            g.setGradientFill(topWash);
+            g.fillRect(mRect);
+        }
+
+        juce::ColourGradient mBorderGrad(Palette::panelBorder.interpolatedWith(liveCol, 0.36f * liveGlow),
+                                         tubeCenter.x, mRect.getY(),
+                                         Palette::panelBorder,
+                                         tubeCenter.x + 180.0f, mRect.getBottom(), false);
+        g.setGradientFill(mBorderGrad);
+        g.drawRoundedRectangle(mRect, 10.0f, 1.2f);
+    }
 
     g.setColour(Palette::textMuted);
     g.setFont(juce::Font(juce::FontOptions().withHeight(10.5f).withStyle("Bold")));
@@ -390,13 +443,13 @@ void TubeHarmonicsAudioProcessorEditor::resized() {
 
     area.removeFromTop(10);
 
-    // 2. Live Spectrum + Transfer Curve Visualizer (150 px)
-    visualizer_.setBounds(area.removeFromTop(150));
+    // 2. Live Spectrum + Transfer Curve Visualizer (148 px)
+    visualizer_.setBounds(area.removeFromTop(148));
     area.removeFromTop(10);
 
-    // 3. Vacuum Tube Showcase (left) + Harmonic Order Mixer Panel (right), 184 px tall
-    auto midRow = area.removeFromTop(184);
-    tubeVisual_.setBounds(midRow.removeFromLeft(164));
+    // 3. Photorealistic Vacuum Tube Showcase (left, 190x214) + Harmonic Order Mixer Panel (right)
+    auto midRow = area.removeFromTop(214);
+    tubeVisual_.setBounds(midRow.removeFromLeft(190));
     midRow.removeFromLeft(10);
     harmonicPanelArea_ = midRow;
     {
@@ -405,9 +458,9 @@ void TubeHarmonicsAudioProcessorEditor::resized() {
 
         // Right-hand quick harmonic macro buttons
         auto macroCol = inner.removeFromRight(104);
-        macroCol.removeFromTop(12);
-        const int btnH = 28;
-        const int btnGap = 6;
+        macroCol.removeFromTop(20);
+        const int btnH = 30;
+        const int btnGap = 7;
         evenOnlyBtn_.setBounds(macroCol.removeFromTop(btnH));
         macroCol.removeFromTop(btnGap);
         oddOnlyBtn_.setBounds(macroCol.removeFromTop(btnH));

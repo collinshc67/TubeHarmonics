@@ -88,6 +88,35 @@ juce_add_plugin(TubeHarmonics
     AU_MAIN_TYPE kAudioUnitType_Effect
 )
 
+juce_add_binary_data(TubeHarmonicsAssets
+    SOURCES
+        assets/tubes/tube_300b_dark.png
+        assets/tubes/tube_300b_lit.png
+        assets/tubes/tube_300b_bloom.png
+        assets/tubes/tube_el34_dark.png
+        assets/tubes/tube_el34_lit.png
+        assets/tubes/tube_el34_bloom.png
+        assets/tubes/tube_kt88_dark.png
+        assets/tubes/tube_kt88_lit.png
+        assets/tubes/tube_kt88_bloom.png
+        assets/tubes/tube_12ax7_dark.png
+        assets/tubes/tube_12ax7_lit.png
+        assets/tubes/tube_12ax7_bloom.png
+        assets/tubes/tube_2a3_dark.png
+        assets/tubes/tube_2a3_lit.png
+        assets/tubes/tube_2a3_bloom.png
+        assets/tubes/tube_6l6gc_dark.png
+        assets/tubes/tube_6l6gc_lit.png
+        assets/tubes/tube_6l6gc_bloom.png
+        assets/tubes/tube_6sn7_dark.png
+        assets/tubes/tube_6sn7_lit.png
+        assets/tubes/tube_6sn7_bloom.png
+)
+
+set_target_properties(TubeHarmonicsAssets PROPERTIES
+    POSITION_INDEPENDENT_CODE ON
+)
+
 target_sources(TubeHarmonics PRIVATE
     src/plugin/PluginProcessor.h
     src/plugin/PluginProcessor.cpp
@@ -108,6 +137,7 @@ target_compile_definitions(TubeHarmonics PUBLIC
 target_link_libraries(TubeHarmonics
     PRIVATE
         TubeHarmonicsDSP
+        TubeHarmonicsAssets
         juce::juce_audio_utils
         juce::juce_dsp
     PUBLIC
