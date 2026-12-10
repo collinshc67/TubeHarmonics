@@ -199,6 +199,7 @@ void testOversamplingAliasingRejection() {
         p.tubeEqEnabled = false;
         p.autoGainEnabled = true;
         p.oversampling4x = oversample;
+        p.antiImdEnabled = false;
 
         TubeHarmonicEngine engine;
         engine.prepare(sampleRate, 256, 1);
@@ -429,6 +430,95 @@ void testSafetyAndPresets() {
     }
 }
 
+void testAntiImdSuppression() {
+    // Classic SMPTE-style two-tone IMD test: 58.6 Hz bass + 6000 Hz treble simultaneously.
+    // Raw full-band tube distortion creates audible crinkle sidebands at 6000 +/- 58.6 Hz.
+    // Anti-IMD mode splits bass (<180 Hz) & mid (180 Hz-3.4 kHz) in the harmonic sidechain
+    // while keeping dry audio 100% full-range, drastically suppressing bass x treble IMD!
+    constexpr double sampleRate = 48000.0;
+    constexpr std::size_t fftSize = 8192;
+    constexpr int binLow = 10;     // 58.59 Hz
+    constexpr int binHigh = 1024;  // 6000.0 Hz
+    constexpr int binImdLo = binHigh - binLow; // 5941.4 Hz
+    constexpr int binImdHi = binHigh + binLow; // 6058.6 Hz
+    constexpr int binBassH2 = 2 * binLow;      // 117.19 Hz
+
+    const double fLow = sampleRate * static_cast<double>(binLow) / static_cast<double>(fftSize);
+    const double fHigh = sampleRate * static_cast<double>(binHigh) / static_cast<double>(fftSize);
+
+    struct ImdResult {
+        double imdSidebandDb = 0.0;
+        double bassH2Db = 0.0;
+        double highFundamentalMag = 0.0;
+    };
+
+    auto runCase = [&](bool antiImd) -> ImdResult {
+        const std::size_t warmup = 72000;
+        const std::size_t total = warmup + fftSize;
+        std::vector<float> sig(total);
+        for (std::size_t n = 0; n < total; ++n) {
+            const double t = static_cast<double>(n) / sampleRate;
+            sig[n] = static_cast<float>(0.35 * std::sin(2.0 * kPi * fLow * t)
+                                      + 0.35 * std::sin(2.0 * kPi * fHigh * t));
+        }
+
+        TubeParameters p;
+        p.drive = 0.50f;
+        p.h2 = 1.0f;
+        p.h3 = 0.0f;
+        p.h4 = 0.0f;
+        p.h5 = 0.0f;
+        p.mix = 1.0f;
+        p.tubeEqEnabled = false;
+        p.autoGainEnabled = true;
+        p.oversampling4x = true;
+        p.antiImdEnabled = antiImd;
+
+        TubeHarmonicEngine engine;
+        engine.prepare(sampleRate, 256, 1);
+        engine.setParameters(p);
+        for (std::size_t off = 0; off < total; off += 256) {
+            engine.processMono(sig.data() + off, static_cast<int>(std::min<std::size_t>(256, total - off)));
+        }
+
+        std::vector<std::complex<double>> data(fftSize);
+        for (std::size_t i = 0; i < fftSize; ++i) {
+            data[i] = std::complex<double>(sig[warmup + i], 0.0);
+        }
+        fft(data);
+
+        const double scale = 2.0 / static_cast<double>(fftSize);
+        const double magLow = std::abs(data[static_cast<std::size_t>(binLow)]) * scale;
+        const double magHigh = std::abs(data[static_cast<std::size_t>(binHigh)]) * scale;
+        const double magImdLo = std::abs(data[static_cast<std::size_t>(binImdLo)]) * scale;
+        const double magImdHi = std::abs(data[static_cast<std::size_t>(binImdHi)]) * scale;
+        const double magBassH2 = std::abs(data[static_cast<std::size_t>(binBassH2)]) * scale;
+
+        ImdResult r;
+        r.imdSidebandDb = toDb(std::max(magImdLo, magImdHi) / std::max(magHigh, 1.0e-12));
+        r.bassH2Db = toDb(magBassH2 / std::max(magLow, 1.0e-12));
+        r.highFundamentalMag = magHigh;
+        return r;
+    };
+
+    const auto raw = runCase(false);
+    const auto clean = runCase(true);
+    const double suppressionDb = raw.imdSidebandDb - clean.imdSidebandDb;
+    const double trebleDeltaDb = std::abs(toDb(clean.highFundamentalMag / std::max(raw.highFundamentalMag, 1.0e-12)));
+
+    std::cout << "  60Hz+6kHz IMD sidebands: Anti-IMD OFF=" << std::fixed << std::setprecision(2)
+              << raw.imdSidebandDb << " dBc, ON=" << clean.imdSidebandDb << " dBc"
+              << " (suppression=" << suppressionDb << " dB, bass H2=" << clean.bassH2Db
+              << " dBc, 6kHz dry delta=" << trebleDeltaDb << " dB)\n";
+
+    check(suppressionDb > 22.0,
+          "Anti-IMD suppresses 60 Hz x 6 kHz intermodulation crinkle sidebands by >22 dB");
+    check(clean.bassH2Db > -22.0,
+          "Anti-IMD preserves warm 117 Hz bass 2nd-harmonic energy");
+    check(trebleDeltaDb < 0.25,
+          "Anti-IMD leaves 6 kHz dry treble fundamental completely untouched");
+}
+
 } // namespace
 
 int main() {
@@ -454,6 +544,9 @@ int main() {
 
     std::cout << "\n6. Numerical Safety & Factory Presets:\n";
     testSafetyAndPresets();
+
+    std::cout << "\n7. Anti-IMD Dual-Band Crinkle Suppression (60 Hz + 6 kHz):\n";
+    testAntiImdSuppression();
 
     std::cout << "\n========================================\n";
     if (gFailures == 0) {

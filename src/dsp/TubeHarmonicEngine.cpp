@@ -31,11 +31,26 @@ void TubeHarmonicEngine::prepare(double sampleRate, int /*maxBlockSize*/, int nu
     rmsAlpha1x_ = onePoleAlpha(sampleRate_, 0.065);
     rmsAlpha4x_ = onePoleAlpha(sampleRate_ * 4.0, 0.065);
 
+    constexpr double kButterworthQ = 0.7071067811865476;
+    constexpr double kSplitFreqHz = 180.0;
+    constexpr double kMidCeilingHz = 3400.0;
+
     for (auto& ch : channels_) {
-        ch.dcH2_1x.prepare(sampleRate_, 10.0);
-        ch.dcH4_1x.prepare(sampleRate_, 10.0);
-        ch.dcH2_4x.prepare(sampleRate_ * 4.0, 10.0);
-        ch.dcH4_4x.prepare(sampleRate_ * 4.0, 10.0);
+        ch.full1x.prepare(sampleRate_);
+        ch.low1x.prepare(sampleRate_);
+        ch.mid1x.prepare(sampleRate_);
+        ch.lowLp1x.setLowPass(sampleRate_, kSplitFreqHz, kButterworthQ);
+        ch.midHp1x.setHighPass(sampleRate_, kSplitFreqHz, kButterworthQ);
+        ch.midLp1x.setLowPass(sampleRate_, kMidCeilingHz, kButterworthQ);
+
+        const double rate4x = sampleRate_ * 4.0;
+        ch.full4x.prepare(rate4x);
+        ch.low4x.prepare(rate4x);
+        ch.mid4x.prepare(rate4x);
+        ch.lowLp4x.setLowPass(rate4x, kSplitFreqHz, kButterworthQ);
+        ch.midHp4x.setHighPass(rate4x, kSplitFreqHz, kButterworthQ);
+        ch.midLp4x.setLowPass(rate4x, kMidCeilingHz, kButterworthQ);
+
         ch.reset();
     }
 
@@ -78,11 +93,11 @@ void TubeHarmonicEngine::computeHarmonicWeights(const TubeParameters& params,
 }
 
 double TubeHarmonicEngine::softUnitBound(double v) noexcept {
-    // Strictly linear up to 0.995 (preserves >70-88 dB harmonic isolation on steady sine waves),
-    // smoothly saturates transient spikes (|v| > 0.995) to +/-1.01 so Chebyshev polynomials
-    // stay bounded without crushing average musical body on high-crest-factor audio!
-    constexpr double kKnee = 0.995;
-    constexpr double kHead = 0.015;
+    // Strictly linear up to 0.992 (preserves >65 dB Chebyshev harmonic isolation on steady tones),
+    // with a 4x wider, smoother knee (kHead = 0.06) so sharp percussive spikes
+    // round smoothly instead of injecting crinkly high-order odd bursts.
+    constexpr double kKnee = 0.992;
+    constexpr double kHead = 0.06;
     const double absV = std::abs(v);
     if (absV <= kKnee) {
         return v;
@@ -92,8 +107,10 @@ double TubeHarmonicEngine::softUnitBound(double v) noexcept {
 }
 
 double TubeHarmonicEngine::softPlateCeiling(double v) noexcept {
-    // Linear below 0.92 (-0.72 dBFS), smoothly saturates hot peaks toward +/-1.0 like tube plate limiting.
-    constexpr double kKnee = 0.92;
+    // High-headroom safety ceiling: linear up to 0.97 (-0.26 dBFS) so loud streaming
+    // masters pass cleanly without rubbing against the ceiling, while still catching
+    // hot peaks smoothly below 0 dBFS.
+    constexpr double kKnee = 0.97;
     constexpr double kHeadroom = 1.0 - kKnee;
     const double absV = std::abs(v);
     if (absV <= kKnee) {
@@ -104,28 +121,26 @@ double TubeHarmonicEngine::softPlateCeiling(double v) noexcept {
     return (v >= 0.0) ? shaped : -shaped;
 }
 
-TubeHarmonicEngine::SampleBreakdown TubeHarmonicEngine::processNonlinearSample(
-    double x,
-    ChannelState& ch,
-    DCBlocker& dcH2,
-    DCBlocker& dcH4,
+void TubeHarmonicEngine::synthesizeBandHarmonics(
+    double xBand,
+    double rFull,
     double rmsAlpha,
+    HarmonicBandState& band,
     double k2, double k3, double k4, double k5,
-    double autoGain,
-    double mix) noexcept {
-    // Update dual-pole RMS^2 tracker (very low ripple on steady tones, ignores momentary peak spikes)
-    const double x2 = x * x;
-    ch.rmsSq1 += rmsAlpha * (x2 - ch.rmsSq1);
-    ch.rmsSq2 += rmsAlpha * (ch.rmsSq1 - ch.rmsSq2);
+    double& outH2, double& outH3, double& outH4, double& outH5) noexcept {
+    // Per-band dual-pole RMS^2 tracker guarantees exact unit-amplitude Chebyshev orthogonality
+    // for T2..T5 inside each band's passband, while (rBand / rFull)^2 weighting prevents
+    // out-of-band leakage or quiet-band pumping.
+    const double xb2 = xBand * xBand;
+    band.rmsSq1 += rmsAlpha * (xb2 - band.rmsSq1);
+    band.rmsSq2 += rmsAlpha * (band.rmsSq1 - band.rmsSq2);
 
-    const double r = std::max(std::sqrt(2.0 * std::max(0.0, ch.rmsSq2)), 1.0e-6);
+    const double rBand = std::max(std::sqrt(2.0 * std::max(0.0, band.rmsSq2)), 1.0e-6);
+    const double gate = rBand / (rBand + 1.0e-4);
+    const double bandRatio = std::min(1.0, rBand / rFull);
+    const double scale = rBand * gate * bandRatio * bandRatio;
 
-    // Smooth noise-floor gate (well below -60 dBFS) so silence produces exact zero
-    const double gate = r / (r + 1.0e-4);
-    const double scale = r * gate;
-
-    // Normalize against musical RMS and softly bound transient peaks so real music drives T2..T5 strongly
-    const double u = softUnitBound(x / r);
+    const double u = softUnitBound(xBand / rBand);
     const double u2 = u * u;
     const double u3 = u2 * u;
 
@@ -133,14 +148,64 @@ TubeHarmonicEngine::SampleBreakdown TubeHarmonicEngine::processNonlinearSample(
     const double rawH2 = (k2 > 1.0e-7) ? (k2 * (2.0 * u2) * scale) : 0.0;
     const double rawH4 = (k4 > 1.0e-7) ? (k4 * (8.0 * u2 * u2 - 8.0 * u2) * scale) : 0.0;
 
-    const double d2 = dcH2.processSample(rawH2);
-    const double d3 = (k3 > 1.0e-7) ? (k3 * (3.0 * u - 4.0 * u3) * scale) : 0.0;
-    const double d4 = dcH4.processSample(rawH4);
-    const double d5 = (k5 > 1.0e-7) ? (k5 * (16.0 * u3 * u2 - 20.0 * u3 + 5.0 * u) * scale) : 0.0;
+    outH2 = band.dcH2.processSample(rawH2);
+    outH3 = (k3 > 1.0e-7) ? (k3 * (3.0 * u - 4.0 * u3) * scale) : 0.0;
+    outH4 = band.dcH4.processSample(rawH4);
+    outH5 = (k5 > 1.0e-7) ? (k5 * (16.0 * u3 * u2 - 20.0 * u3 + 5.0 * u) * scale) : 0.0;
+}
+
+TubeHarmonicEngine::SampleBreakdown TubeHarmonicEngine::processNonlinearSample(
+    double x,
+    double& rmsSq1,
+    double& rmsSq2,
+    HarmonicBandState& fullBand,
+    HarmonicBandState& lowBand,
+    HarmonicBandState& midBand,
+    BiquadFilter& lowLp,
+    BiquadFilter& midHp,
+    BiquadFilter& midLp,
+    double rmsAlpha,
+    double k2, double k3, double k4, double k5,
+    double autoGain,
+    double mix,
+    bool antiImd) noexcept {
+    // Update shared dual-pole full-band RMS^2 tracker
+    const double x2 = x * x;
+    rmsSq1 += rmsAlpha * (x2 - rmsSq1);
+    rmsSq2 += rmsAlpha * (rmsSq1 - rmsSq2);
+
+    const double rFull = std::max(std::sqrt(2.0 * std::max(0.0, rmsSq2)), 1.0e-6);
+
+    // Keep Anti-IMD sidechain filter states warm continuously so A/B toggling is click-free
+    const double xLow = lowLp.processSample(x);
+    const double xMid = midLp.processSample(midHp.processSample(x));
+
+    double d2 = 0.0;
+    double d3 = 0.0;
+    double d4 = 0.0;
+    double d5 = 0.0;
+
+    if (antiImd) {
+        // Dual-band + treble-safe harmonic sidechain:
+        //  - Low band (< 180 Hz) and Mid band (180 Hz - 3.4 kHz) generate harmonics independently,
+        //    preventing bass x treble intermodulation ("crinkle") and treble sibilance crunch.
+        //  - Dry original audio x remains 100% untouched full-range (20 Hz - 20 kHz).
+        double l2 = 0.0, l3 = 0.0, l4 = 0.0, l5 = 0.0;
+        double m2 = 0.0, m3 = 0.0, m4 = 0.0, m5 = 0.0;
+        synthesizeBandHarmonics(xLow, rFull, rmsAlpha, lowBand, k2, k3, k4, k5, l2, l3, l4, l5);
+        synthesizeBandHarmonics(xMid, rFull, rmsAlpha, midBand, k2, k3, k4, k5, m2, m3, m4, m5);
+        d2 = l2 + m2;
+        d3 = l3 + m3;
+        d4 = l4 + m4;
+        d5 = l5 + m5;
+    } else {
+        // Raw single-stage full-band tube distortion (for authentic vintage behavior & A/B comparison)
+        synthesizeBandHarmonics(x, rFull, rmsAlpha, fullBand, k2, k3, k4, k5, d2, d3, d4, d5);
+    }
 
     const double harmDelta = d2 + d3 + d4 + d5;
 
-    // Combine fundamental + harmonics, apply Parseval auto-gain, then soft plate ceiling
+    // Combine untouched full-range fundamental + harmonics, apply Parseval auto-gain, then safety ceiling
     const double wet = softPlateCeiling((x + harmDelta) * autoGain);
 
     // Phase-coherent dry/wet blend inside the same rate domain (zero comb filtering)
@@ -235,6 +300,7 @@ void TubeHarmonicEngine::process(float* const* channelData,
     }
 
     const bool useOversampling = targetParams_.oversampling4x;
+    const bool useAntiImd = targetParams_.antiImdEnabled;
     const bool writeTaps = (taps != nullptr && taps->primary != nullptr && taps->h2 != nullptr
                             && taps->h3 != nullptr && taps->h4 != nullptr && taps->h5 != nullptr);
     const double invChannels = 1.0 / static_cast<double>(activeChannels);
@@ -278,10 +344,12 @@ void TubeHarmonicEngine::process(float* const* channelData,
                 ch.oversampler.upsample(x, buf4x);
                 double pAvg = 0.0, h2Avg = 0.0, h3Avg = 0.0, h4Avg = 0.0, h5Avg = 0.0;
                 for (double& s : buf4x) {
-                    const auto br = processNonlinearSample(s, ch, ch.dcH2_4x, ch.dcH4_4x,
+                    const auto br = processNonlinearSample(s, ch.rmsSq1_4x, ch.rmsSq2_4x,
+                                                           ch.full4x, ch.low4x, ch.mid4x,
+                                                           ch.lowLp4x, ch.midHp4x, ch.midLp4x,
                                                            rmsAlpha4x_,
                                                            smoothed_.k2, smoothed_.k3, smoothed_.k4, smoothed_.k5,
-                                                           smoothed_.autoGain, smoothed_.mix);
+                                                           smoothed_.autoGain, smoothed_.mix, useAntiImd);
                     s = br.output;
                     if (writeTaps) {
                         pAvg  += br.primary;
@@ -300,10 +368,12 @@ void TubeHarmonicEngine::process(float* const* channelData,
                     tapSum5 += 0.25 * h5Avg;
                 }
             } else {
-                const auto br = processNonlinearSample(x, ch, ch.dcH2_1x, ch.dcH4_1x,
+                const auto br = processNonlinearSample(x, ch.rmsSq1_1x, ch.rmsSq2_1x,
+                                                       ch.full1x, ch.low1x, ch.mid1x,
+                                                       ch.lowLp1x, ch.midHp1x, ch.midLp1x,
                                                        rmsAlpha1x_,
                                                        smoothed_.k2, smoothed_.k3, smoothed_.k4, smoothed_.k5,
-                                                       smoothed_.autoGain, smoothed_.mix);
+                                                       smoothed_.autoGain, smoothed_.mix, useAntiImd);
                 y = br.output;
                 if (writeTaps) {
                     tapSumP += br.primary;
@@ -415,37 +485,37 @@ const std::vector<TubePreset>& TubeHarmonicEngine::getFactoryPresets() {
         {
             "300B - Single-Ended Triode",
             "Single-ended triode stage: silky 2nd-harmonic warmth (~4.5% THD)",
-            TubeParameters{ 0.20f, 0.85f, 0.06f, 0.05f, 0.00f, 1.0f, 0.0f, 0.35f, true, true, true, false }
+            TubeParameters{ 0.20f, 0.85f, 0.06f, 0.05f, 0.00f, 1.0f, 0.0f, 0.35f, true, true, true, false, true }
         },
         {
             "EL34 - Single-Ended Pentode",
             "Single-ended pentode stage: balanced 2nd & 3rd presence (~5.1% THD)",
-            TubeParameters{ 0.23f, 0.45f, 0.70f, 0.15f, 0.10f, 1.0f, 0.0f, 0.30f, true, true, true, false }
+            TubeParameters{ 0.23f, 0.45f, 0.70f, 0.15f, 0.10f, 1.0f, 0.0f, 0.30f, true, true, true, false, true }
         },
         {
             "KT88 - Push-Pull Tetrode",
             "Push-pull beam tetrode stage: tight odd harmonics (~4.4% THD)",
-            TubeParameters{ 0.22f, 0.08f, 0.80f, 0.04f, 0.20f, 1.0f, 0.0f, 0.25f, true, true, true, false }
+            TubeParameters{ 0.22f, 0.08f, 0.80f, 0.04f, 0.20f, 1.0f, 0.0f, 0.25f, true, true, true, false, true }
         },
         {
             "12AX7 - Dual-Triode Preamp",
             "Dual-triode preamp stage: clean audiophile glow (~2.4% THD)",
-            TubeParameters{ 0.15f, 0.70f, 0.18f, 0.05f, 0.00f, 1.0f, 0.0f, 0.25f, true, true, true, false }
+            TubeParameters{ 0.15f, 0.70f, 0.18f, 0.05f, 0.00f, 1.0f, 0.0f, 0.25f, true, true, true, false, true }
         },
         {
             "2A3 - Direct-Heated Triode",
             "Direct-heated triode stage: isolated 2nd-order even harmonic (~6.6% THD)",
-            TubeParameters{ 0.23f, 1.00f, 0.00f, 0.00f, 0.00f, 1.0f, 0.0f, 0.00f, false, true, true, false }
+            TubeParameters{ 0.23f, 1.00f, 0.00f, 0.00f, 0.00f, 1.0f, 0.0f, 0.00f, false, true, true, false, true }
         },
         {
             "6L6GC - Push-Pull Beam Tetrode",
             "Push-pull beam tetrode stage: isolated 3rd-order odd harmonic (~5.3% THD)",
-            TubeParameters{ 0.22f, 0.00f, 1.00f, 0.00f, 0.00f, 1.0f, 0.0f, 0.00f, false, true, true, false }
+            TubeParameters{ 0.22f, 0.00f, 1.00f, 0.00f, 0.00f, 1.0f, 0.0f, 0.00f, false, true, true, false, true }
         },
         {
             "6SN7GT - Dual-Triode Line Stage",
             "Dual-triode line stage: ultra-subtle studio cohesion (~0.9% THD)",
-            TubeParameters{ 0.11f, 0.40f, 0.35f, 0.05f, 0.05f, 0.90f, 0.0f, 0.15f, true, true, true, false }
+            TubeParameters{ 0.11f, 0.40f, 0.35f, 0.05f, 0.05f, 0.90f, 0.0f, 0.15f, true, true, true, false, true }
         }
     };
     return presets;

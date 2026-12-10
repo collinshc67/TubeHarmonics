@@ -45,7 +45,8 @@ private:
     TubeVisualComponent tubeVisual_;
     int lastPresetIndex_ = -1;
 
-    // Harmonic order vertical sliders (H2, H3, H4, H5)
+    // Harmonic order vertical sliders (H2, H3, H4, H5) & Anti-IMD toggle
+    juce::ToggleButton antiImdButton_{ "Anti-IMD" };
     juce::Slider h2Slider_;
     juce::Slider h3Slider_;
     juce::Slider h4Slider_;
@@ -91,6 +92,7 @@ private:
     std::unique_ptr<ButtonAttachment> oversampleAttach_;
     std::unique_ptr<ButtonAttachment> tubeEqAttach_;
     std::unique_ptr<ButtonAttachment> autoGainAttach_;
+    std::unique_ptr<ButtonAttachment> antiImdAttach_;
 
     // Smoothed meter & filament glow telemetry
     float dispInL_ = 0.0f;

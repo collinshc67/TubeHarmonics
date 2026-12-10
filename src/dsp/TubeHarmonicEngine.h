@@ -24,6 +24,7 @@ struct TubeParameters {
     bool autoGainEnabled = true;  // Toggle Parseval RMS auto-gain compensation
     bool oversampling4x = true;   // Toggle 4x anti-aliasing oversampling
     bool bypassed = false;        // True when master Power switch is OFF
+    bool antiImdEnabled = true;   // Dual-band + treble-safe harmonic sidechain to eliminate IMD crinkle
 };
 
 struct TubePreset {
@@ -127,31 +128,77 @@ private:
         double h5 = 0.0;
     };
 
+    struct HarmonicBandState {
+        DCBlocker dcH2;
+        DCBlocker dcH4;
+        double rmsSq1 = 0.0;
+        double rmsSq2 = 0.0;
+
+        void prepare(double rate) noexcept {
+            dcH2.prepare(rate, 10.0);
+            dcH4.prepare(rate, 10.0);
+            reset();
+        }
+
+        void reset() noexcept {
+            dcH2.reset();
+            dcH4.reset();
+            rmsSq1 = 0.0;
+            rmsSq2 = 0.0;
+        }
+    };
+
     struct ChannelState {
         Oversampler4x oversampler;
-        DCBlocker dcH2_1x;
-        DCBlocker dcH4_1x;
-        DCBlocker dcH2_4x;
-        DCBlocker dcH4_4x;
+
+        // Shared dual-pole full-band RMS^2 trackers (1x and 4x rates)
+        double rmsSq1_1x = 0.0;
+        double rmsSq2_1x = 0.0;
+        double rmsSq1_4x = 0.0;
+        double rmsSq2_4x = 0.0;
+
+        // Harmonic generator states (1x and 4x rates):
+        // full-band + dual-band Anti-IMD (low <180Hz, mid 180Hz-3.4kHz)
+        HarmonicBandState full1x;
+        HarmonicBandState low1x;
+        HarmonicBandState mid1x;
+        BiquadFilter lowLp1x;
+        BiquadFilter midHp1x;
+        BiquadFilter midLp1x;
+
+        HarmonicBandState full4x;
+        HarmonicBandState low4x;
+        HarmonicBandState mid4x;
+        BiquadFilter lowLp4x;
+        BiquadFilter midHp4x;
+        BiquadFilter midLp4x;
+
+        // Optional output Tube EQ filters (1x rate)
         BiquadFilter hpFilter;
         BiquadFilter lowShelf;
         BiquadFilter highShelf;
 
-        // Dual-pole smoothed RMS^2 tracker for ripple-free, crest-factor-resilient Chebyshev normalization
-        double rmsSq1 = 0.0;
-        double rmsSq2 = 0.0;
-
         void reset() noexcept {
             oversampler.reset();
-            dcH2_1x.reset();
-            dcH4_1x.reset();
-            dcH2_4x.reset();
-            dcH4_4x.reset();
+            rmsSq1_1x = 0.0;
+            rmsSq2_1x = 0.0;
+            rmsSq1_4x = 0.0;
+            rmsSq2_4x = 0.0;
+            full1x.reset();
+            low1x.reset();
+            mid1x.reset();
+            lowLp1x.reset();
+            midHp1x.reset();
+            midLp1x.reset();
+            full4x.reset();
+            low4x.reset();
+            mid4x.reset();
+            lowLp4x.reset();
+            midHp4x.reset();
+            midLp4x.reset();
             hpFilter.reset();
             lowShelf.reset();
             highShelf.reset();
-            rmsSq1 = 0.0;
-            rmsSq2 = 0.0;
         }
     };
 
@@ -171,14 +218,27 @@ private:
     static double softUnitBound(double v) noexcept;
     static double softPlateCeiling(double v) noexcept;
 
+    static void synthesizeBandHarmonics(double xBand,
+                                        double rFull,
+                                        double rmsAlpha,
+                                        HarmonicBandState& band,
+                                        double k2, double k3, double k4, double k5,
+                                        double& outH2, double& outH3, double& outH4, double& outH5) noexcept;
+
     SampleBreakdown processNonlinearSample(double x,
-                                           ChannelState& ch,
-                                           DCBlocker& dcH2,
-                                           DCBlocker& dcH4,
+                                           double& rmsSq1,
+                                           double& rmsSq2,
+                                           HarmonicBandState& fullBand,
+                                           HarmonicBandState& lowBand,
+                                           HarmonicBandState& midBand,
+                                           BiquadFilter& lowLp,
+                                           BiquadFilter& midHp,
+                                           BiquadFilter& midLp,
                                            double rmsAlpha,
                                            double k2, double k3, double k4, double k5,
                                            double autoGain,
-                                           double mix) noexcept;
+                                           double mix,
+                                           bool antiImd) noexcept;
 
     void updateTubeEqFilters(double effectiveWarmth) noexcept;
 

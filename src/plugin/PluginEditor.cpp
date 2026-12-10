@@ -100,7 +100,11 @@ TubeHarmonicsAudioProcessorEditor::TubeHarmonicsAudioProcessorEditor(TubeHarmoni
     };
     addAndMakeVisible(tubeVisual_);
 
-    // Harmonic order vertical faders
+    // Harmonic order vertical faders & Anti-IMD A/B toggle
+    antiImdButton_.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    antiImdButton_.setTooltip("Anti-IMD: splits bass (<180 Hz) & mids (180 Hz-3.4 kHz) in the harmonic sidechain to prevent bass/treble intermodulation crinkle");
+    addAndMakeVisible(antiImdButton_);
+
     configureHarmonicFader(h2Slider_, Palette::evenAmber);
     configureHarmonicFader(h3Slider_, Palette::oddCopper);
     configureHarmonicFader(h4Slider_, Palette::evenAmber);
@@ -177,6 +181,7 @@ TubeHarmonicsAudioProcessorEditor::TubeHarmonicsAudioProcessorEditor(TubeHarmoni
     oversampleAttach_ = std::make_unique<ButtonAttachment>(apvts, ParamIDs::oversample4x, oversampleButton_);
     tubeEqAttach_     = std::make_unique<ButtonAttachment>(apvts, ParamIDs::tubeEq, tubeEqButton_);
     autoGainAttach_   = std::make_unique<ButtonAttachment>(apvts, ParamIDs::autoGain, autoGainButton_);
+    antiImdAttach_    = std::make_unique<ButtonAttachment>(apvts, ParamIDs::antiImd, antiImdButton_);
 
     // Heroic proportions tailored for SoundSource, eqMac Pro, and DAWs with full photorealistic tube bay
     setSize(860, 568);
@@ -467,6 +472,11 @@ void TubeHarmonicsAudioProcessorEditor::resized() {
     midRow.removeFromLeft(10);
     harmonicPanelArea_ = midRow;
     {
+        // Compact Anti-IMD A/B pill in the top-right header of the Harmonic Order Mixer bay
+        antiImdButton_.setBounds(harmonicPanelArea_.getRight() - 14 - 84,
+                                 harmonicPanelArea_.getY() + 6,
+                                 84, 20);
+
         auto inner = harmonicPanelArea_.reduced(14, 10);
         inner.removeFromTop(20); // Section title space
 

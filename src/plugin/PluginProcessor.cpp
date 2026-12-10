@@ -32,6 +32,7 @@ TubeHarmonicsAudioProcessor::TubeHarmonicsAudioProcessor()
     autoGainParam_     = apvts_.getRawParameterValue(ParamIDs::autoGain);
     oversample4xParam_ = apvts_.getRawParameterValue(ParamIDs::oversample4x);
     powerParam_        = apvts_.getRawParameterValue(ParamIDs::power);
+    antiImdParam_      = apvts_.getRawParameterValue(ParamIDs::antiImd);
 
     syncEngineParameters();
 }
@@ -103,6 +104,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout TubeHarmonicsAudioProcessor:
     params.push_back(std::make_unique<juce::AudioParameterBool>(
         juce::ParameterID{ ParamIDs::power, 1 }, "Power", true));
 
+    params.push_back(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID{ ParamIDs::antiImd, 1 }, "Anti-IMD", true));
+
     return { params.begin(), params.end() };
 }
 
@@ -154,6 +158,7 @@ dsp::TubeParameters TubeHarmonicsAudioProcessor::getCurrentTubeParameters() cons
     p.autoGainEnabled = autoGainParam_->load(std::memory_order_relaxed) >= 0.5f;
     p.oversampling4x  = oversample4xParam_->load(std::memory_order_relaxed) >= 0.5f;
     p.bypassed        = powerParam_->load(std::memory_order_relaxed) < 0.5f;
+    p.antiImdEnabled  = antiImdParam_->load(std::memory_order_relaxed) >= 0.5f;
     return p;
 }
 

@@ -23,6 +23,7 @@ inline constexpr const char* tubeEq       = "tubeEq";
 inline constexpr const char* autoGain     = "autoGain";
 inline constexpr const char* oversample4x = "oversample4x";
 inline constexpr const char* power        = "power";
+inline constexpr const char* antiImd      = "antiImd";
 } // namespace ParamIDs
 
 class TubeHarmonicsAudioProcessor final : public juce::AudioProcessor,
@@ -106,6 +107,7 @@ private:
     std::atomic<float>* autoGainParam_     = nullptr;
     std::atomic<float>* oversample4xParam_ = nullptr;
     std::atomic<float>* powerParam_        = nullptr;
+    std::atomic<float>* antiImdParam_      = nullptr;
 
     std::atomic<int> currentProgram_{ 0 };
     std::atomic<double> currentSampleRate_{ 48000.0 };

@@ -25,6 +25,27 @@ public:
         a2_ = 0.0;
     }
 
+    void setLowPass(double sampleRate, double cutoffHz, double q = 0.7071067811865476) noexcept {
+        if (sampleRate <= 0.0) {
+            setIdentity();
+            return;
+        }
+        const double freq = std::clamp(cutoffHz, 5.0, sampleRate * 0.45);
+        const double w0 = 2.0 * kPi * freq / sampleRate;
+        const double cosW0 = std::cos(w0);
+        const double sinW0 = std::sin(w0);
+        const double alpha = sinW0 / (2.0 * std::max(0.1, q));
+
+        const double b0 = (1.0 - cosW0) * 0.5;
+        const double b1 = 1.0 - cosW0;
+        const double b2 = (1.0 - cosW0) * 0.5;
+        const double a0 = 1.0 + alpha;
+        const double a1 = -2.0 * cosW0;
+        const double a2 = 1.0 - alpha;
+
+        setNormalized(b0, b1, b2, a0, a1, a2);
+    }
+
     void setHighPass(double sampleRate, double cutoffHz, double q = 0.7071067811865476) noexcept {
         if (sampleRate <= 0.0) {
             setIdentity();
