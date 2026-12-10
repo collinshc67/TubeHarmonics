@@ -1,0 +1,171 @@
+name: Build Cross-Platform Plugins (macOS, Windows, Linux)
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-macos:
+    name: macOS Universal (AU + VST3)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Ensure CMake is installed
+        run: |
+          if ! command -v cmake >/dev/null 2>&1; then
+            brew install cmake
+          fi
+          cmake --version
+
+      - name: Configure CMake (Universal arm64 + x86_64)
+        run: |
+          cmake -B build-macos \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+            -DTUBEHARMONICS_COPY_PLUGIN=ON
+
+      - name: Build AU, VST3, Standalone & Tests
+        run: cmake --build build-macos --config Release -j $(sysctl -n hw.ncpu)
+
+      - name: Run DSP Verification Tests
+        run: ctest --test-dir build-macos --output-on-failure
+
+      - name: Ad-hoc Sign & Validate Audio Unit
+        run: |
+          AU_PATH="$HOME/Library/Audio/Plug-Ins/Components/TubeHarmonics.component"
+          if [ ! -d "$AU_PATH" ]; then
+            mkdir -p "$HOME/Library/Audio/Plug-Ins/Components"
+            cp -R "build-macos/TubeHarmonics_artefacts/Release/AU/TubeHarmonics.component" "$AU_PATH"
+          fi
+          codesign --force --deep --sign - "$AU_PATH"
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          sleep 2
+          auval -v aufx Tbhx Lkla
+
+      - name: Package macOS Plugins
+        run: |
+          mkdir -p dist
+          cp -R "$HOME/Library/Audio/Plug-Ins/Components/TubeHarmonics.component" dist/
+          VST3_PATH="$HOME/Library/Audio/Plug-Ins/VST3/TubeHarmonics.vst3"
+          if [ ! -d "$VST3_PATH" ]; then
+            VST3_PATH="build-macos/TubeHarmonics_artefacts/Release/VST3/TubeHarmonics.vst3"
+          fi
+          codesign --force --deep --sign - "$VST3_PATH"
+          cp -R "$VST3_PATH" dist/
+          (cd dist && zip -r ../TubeHarmonics-macOS-Universal.zip TubeHarmonics.component TubeHarmonics.vst3)
+
+      - name: Upload macOS Plugin Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TubeHarmonics-macOS-Universal
+          path: TubeHarmonics-macOS-Universal.zip
+
+  build-windows:
+    name: Windows x64 (VST3 + Standalone)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure CMake (Windows x64)
+        run: |
+          cmake -B build-windows -A x64 -DTUBEHARMONICS_COPY_PLUGIN=OFF
+
+      - name: Build VST3, Standalone & Tests
+        run: cmake --build build-windows --config Release --parallel
+
+      - name: Run DSP Verification Tests
+        run: ctest --test-dir build-windows -C Release --output-on-failure
+
+      - name: Package Windows Plugins
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item -Recurse "build-windows/TubeHarmonics_artefacts/Release/VST3/TubeHarmonics.vst3" "dist/"
+          Copy-Item "build-windows/TubeHarmonics_artefacts/Release/Standalone/TubeHarmonics.exe" "dist/"
+          Compress-Archive -Path "dist/*" -DestinationPath "TubeHarmonics-Windows-x64.zip" -Force
+
+      - name: Upload Windows Plugin Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TubeHarmonics-Windows-x64
+          path: TubeHarmonics-Windows-x64.zip
+
+  build-linux:
+    name: Linux x86_64 (VST3 + LV2 + Standalone)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux Audio & GUI Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            ninja-build \
+            pkg-config \
+            libasound2-dev \
+            libfreetype6-dev \
+            libfontconfig1-dev \
+            libx11-dev \
+            libxrandr-dev \
+            libxinerama-dev \
+            libxcursor-dev \
+            libxcomposite-dev \
+            libgl1-mesa-dev
+
+      - name: Configure CMake (Linux x86_64)
+        run: |
+          cmake -B build-linux -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DTUBEHARMONICS_COPY_PLUGIN=OFF
+
+      - name: Build VST3, LV2, Standalone & Tests
+        run: cmake --build build-linux -j $(nproc)
+
+      - name: Run DSP Verification Tests
+        run: ctest --test-dir build-linux --output-on-failure
+
+      - name: Package Linux Plugins
+        run: |
+          mkdir -p dist
+          cp -R build-linux/TubeHarmonics_artefacts/Release/VST3/TubeHarmonics.vst3 dist/
+          cp -R build-linux/TubeHarmonics_artefacts/Release/LV2/TubeHarmonics.lv2 dist/
+          cp build-linux/TubeHarmonics_artefacts/Release/Standalone/TubeHarmonics dist/
+          tar -czf TubeHarmonics-Linux-x86_64.tar.gz -C dist TubeHarmonics.vst3 TubeHarmonics.lv2 TubeHarmonics
+
+      - name: Upload Linux Plugin Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TubeHarmonics-Linux-x86_64
+          path: TubeHarmonics-Linux-x86_64.tar.gz
+
+  release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [ build-macos, build-windows, build-linux ]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download All Platform Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            release-assets/*.zip \
+            release-assets/*.tar.gz \
+            --title "TubeHarmonics $GITHUB_REF_NAME" \
+            --generate-notes

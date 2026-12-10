@@ -1,96 +1,82 @@
-# TubeHarmonics — Vacuum Tube Amplifier Audio Unit Plugin
+# TubeHarmonics — Vacuum Tube Amplifier Emulator Plugin
 
-**TubeHarmonics** is a macOS Audio Unit (`.component`), VST3, and Standalone audio plugin designed for **SoundSource**, **eqMac Pro**, and macOS DAWs (Logic Pro, GarageBand, Audio Hijack, Ableton Live, etc.). It emulates the harmonic character and tonal warmth of vacuum-tube amplifiers with precise, independent control over **2nd, 3rd, 4th, and 5th harmonic distortion**.
+**TubeHarmonics** by **Lokalia Audio** is a cross-platform audio plugin (**AU**, **VST3**, **LV2**, and **Standalone**) for **macOS**, **Windows**, and **Linux**. It emulates the harmonic character and tonal warmth of vacuum-tube amplifiers with independent control over **2nd, 3rd, 4th, and 5th harmonic distortion** — designed for system-wide listening (**SoundSource**, **eqMac Pro**, **EasyEffects**, **Carla/Element**) as well as DAWs.
 
 ---
 
 ## Features
 
-- **Independent Harmonic Order Control (H2–H5)**
-  - Uses envelope-normalized orthogonal Chebyshev harmonic synthesis ($T_2, T_3, T_4, T_5$) so each fader cleanly generates its specific harmonic order (>99 dB harmonic separation verified by FFT tests) regardless of playback volume across YouTube, Spotify, Apple Music, or games.
-  - **2nd (Even):** Warm, lush Single-Ended Triode (SET) body & depth.
+- **Independent Harmonic Order Control (2nd–5th)**
+  - Uses RMS-normalized orthogonal Chebyshev harmonic synthesis ($T_2, T_3, T_4, T_5$) with `0–100` unitless harmonic order faders and quick macro buttons (**Even Only**, **Odd Only**, **Balanced**, **Clear**).
+  - **2nd (Even):** Warm, lush Single-Ended Triode body & depth.
   - **3rd (Odd):** Punchy, focused Push-Pull / Pentode presence & midrange density.
   - **4th (Even):** Shimmering upper-octave richness.
   - **5th (Odd):** Crisp vintage edge & harmonic sparkle.
-  - Quick macro buttons (**Even Only**, **Odd Only**, **Balanced**, **Clear**) for instant A/B comparisons.
-- **Curated Vacuum-Tube Presets**
-  - *300B Triode (SET)*, *EL34 Pentode*, *KT88 Push-Pull*, *12AX7 Preamp Warmth*, *Pure 2nd Harmonic (Even)*, *Pure 3rd Harmonic (Odd)*, and *Mastering Polish*.
+- **3-Band LR4 Anti-IMD Engine + Miller "Silk" Harmonic Filter**
+  - Toggleable **`Anti-IMD`** sidechain (default ON) splits the harmonic generator into three phase-coherent 24 dB/oct Linkwitz-Riley bands (`<180 Hz`, `180–800 Hz`, `800 Hz–2.8 kHz`) plus a `4.2 kHz` Miller RC low-pass on generated harmonics only — suppressing bass×treble IMD by >120 dB and intra-mid chord×vocal IMD by >28 dB while leaving your original dry audio (`20 Hz–20 kHz`) 100% untouched.
+- **7 Calibrated Vacuum-Tube Presets + Photorealistic Glowing Tube Bay**
+  - *300B - Single-Ended Triode*, *EL34 - Single-Ended Pentode*, *KT88 - Push-Pull Tetrode*, *12AX7 - Dual-Triode Preamp*, *2A3 - Direct-Heated Triode*, *6L6GC - Push-Pull Beam Tetrode*, and *6SN7GT - Dual-Triode Line Stage* — each paired with a live studio-rendered glowing tube visual and tactile master **POWER** bypass switch.
 - **4x Anti-Aliasing Oversampling & Precision DC Blocker**
-  - Dual-stage elliptic polyphase IIR halfband oversampler (>106 dB aliasing rejection) prevents high-frequency 4th/5th harmonics from folding back into the audible band.
-  - Double-precision 10 Hz DC blocker eliminates asymmetrical DC offset from even harmonics.
-- **Optional Tube EQ Voicing**
-  - Toggleable transformer warmth low-shelf (~115 Hz) and smooth Miller-capacitance treble roll-off (~8.5 kHz), scaled smoothly by the **Warmth** knob and **Mix** control.
-- **Parseval RMS Auto-Gain & Phase-Coherent Wet/Dry Mix**
-  - Automatically compensates loudness as you raise Drive or harmonics so A/B listening is honest and level-matched.
-  - Dry/wet blending happens inside the oversampled domain for zero comb filtering.
-- **Live Spectrum & Transfer Curve Visualizer**
-  - Real-time 2048-point FFT output spectrum analyzer with live THD% readout and per-harmonic level indicators.
-  - Live transfer-curve display ($y = f(x)$) showing asymmetric even bowing vs. symmetric odd S-curve saturation.
+  - Dual-stage elliptic polyphase IIR halfband oversampler (>120 dB aliasing rejection) and double-precision 10 Hz DC blockers per even order.
+- **Optional Tube EQ Voicing & Parseval RMS Auto-Gain**
+  - Toggleable transformer warmth low-shelf (`130 Hz`) and Miller-capacitance treble roll-off (`8 kHz`), plus automatic RMS level matching.
+- **Live Split-Order FFT Spectrum & Transfer Curve Visualizer**
+  - Real-time 2048-point Hann FFT with **`Split`** toggle showing 5 separate color-coded live lines (`1st`, `2nd`, `3rd`, `4th`, `5th`), color-coded **THD %** zone badge, and live transfer curve (`y = f(x)`).
 
 ---
 
-## Building on macOS (for SoundSource & eqMac)
+## Prebuilt Downloads (macOS, Windows, Linux)
 
-### Prerequisites
-1. **Xcode Command Line Tools**:
-   ```bash
-   xcode-select --install
-   ```
-2. **CMake** (3.22+):
-   ```bash
-   brew install cmake
-   ```
+Every push builds native packages automatically via GitHub Actions (`.github/workflows/build.yml`):
 
-### One-Command Universal Build (Apple Silicon + Intel)
+- **macOS (Apple Silicon + Intel Universal):** `TubeHarmonics-macOS-Universal.zip` — `TubeHarmonics.component` (AU) + `TubeHarmonics.vst3`
+- **Windows (x64):** `TubeHarmonics-Windows-x64.zip` — `TubeHarmonics.vst3` + `TubeHarmonics.exe` (Standalone)
+- **Linux (x86_64):** `TubeHarmonics-Linux-x86_64.tar.gz` — `TubeHarmonics.vst3` + `TubeHarmonics.lv2` + `TubeHarmonics` (Standalone)
+
+---
+
+## Installation
+
+### macOS (SoundSource, eqMac Pro, Logic, Ableton, Reaper)
+1. Copy `TubeHarmonics.component` to `~/Library/Audio/Plug-Ins/Components/` (and optionally `TubeHarmonics.vst3` to `~/Library/Audio/Plug-Ins/VST3/`).
+2. Clear the macOS download quarantine flag and refresh the AU cache:
+   ```bash
+   xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/Components/TubeHarmonics.component
+   killall -9 AudioComponentRegistrar
+   ```
+3. Restart **SoundSource** or **eqMac Pro** and load **Lokalia Audio → TubeHarmonics**.
+
+### Windows (DAWs, OBS, Carla, Element, Cantabile)
+1. Copy the `TubeHarmonics.vst3` folder to:
+   ```text
+   C:\Program Files\Common Files\VST3\
+   ```
+2. Rescan plugins in your DAW or host (or run `TubeHarmonics.exe` directly as a standalone app).
+
+### Linux (EasyEffects, Carla, Ardour, Reaper, Bitwig)
+1. Extract `TubeHarmonics-Linux-x86_64.tar.gz` and copy the formats you need:
+   ```bash
+   mkdir -p ~/.lv2 ~/.vst3
+   cp -R TubeHarmonics.lv2 ~/.lv2/
+   cp -R TubeHarmonics.vst3 ~/.vst3/
+   ```
+2. Restart **EasyEffects** (loads `LV2` natively for system-wide PipeWire audio!) or your DAW.
+
+---
+
+## Building from Source
+
 ```bash
-cd TubeHarmonics
+# macOS Universal (AU + VST3 + Standalone + auval check)
 ./build_macos.sh
-```
 
-What this script does automatically:
-1. Downloads JUCE 8.0.15 via CMake `FetchContent` (no manual SDK setup).
-2. Compiles a Universal Binary (`arm64` + `x86_64`) for **Audio Unit (`.component`)**, **VST3**, and **Standalone**.
-3. Runs the C++ DSP & FFT spectral verification test suite (`TubeHarmonicsTests`).
-4. Installs `TubeHarmonics.component` to `~/Library/Audio/Plug-Ins/Components/` and ad-hoc signs it.
-5. Refreshes `AudioComponentRegistrar` and validates the Audio Unit with `auval -v aufx Tbhx Lkla`.
+# Windows (x64 VST3 + Standalone)
+cmake -B build-windows -A x64 -DTUBEHARMONICS_COPY_PLUGIN=OFF
+cmake --build build-windows --config Release --parallel
+ctest --test-dir build-windows -C Release --output-on-failure
 
-> **Tip (GitHub Actions):** If you push this folder to a GitHub repository, the included workflow at `.github/workflows/build-macos.yml` will automatically compile and package `TubeHarmonics-macOS-Universal.zip` on a macOS runner for you.
-
----
-
-## Loading in SoundSource or eqMac
-
-### SoundSource (Rogue Amoeba)
-1. Quit and reopen **SoundSource** after installing so macOS refreshes its AU list.
-2. Under **System Output** (or any individual app), click **Add Effect** → **Audio Unit Effects** → **Lokalia Audio** → **TubeHarmonics**.
-3. Click the plugin row to open the custom vacuum-tube UI and tweak Drive, H2–H5, Warmth, or choose a preset.
-
-### eqMac (eqMac Pro)
-1. Restart **eqMac** after building/installing the `.component`.
-2. Open the **Audio Units** section in eqMac Pro, click **+**, and select **TubeHarmonics**.
-3. Click the plugin to open its interface and place it before or after your headphone EQ!
-
----
-
-## Project Structure
-
-```text
-TubeHarmonics/
-├── CMakeLists.txt                  # Cross-platform CMake + JUCE 8 build
-├── build_macos.sh                  # One-command macOS Universal AU build & auval check
-├── .github/workflows/build-macos.yml
-├── src/
-│   ├── dsp/                        # Dependency-free C++17 DSP core
-│   │   ├── BiquadFilter.h
-│   │   ├── DCBlocker.h
-│   │   ├── Oversampler4x.h
-│   │   ├── TubeHarmonicEngine.h
-│   │   └── TubeHarmonicEngine.cpp
-│   └── plugin/                     # JUCE 8 AU / VST3 / Standalone wrapper & GUI
-│       ├── PluginProcessor.h/.cpp
-│       ├── PluginEditor.h/.cpp
-│       ├── TubeLookAndFeel.h
-│       └── SpectrumAndCurveDisplay.h
-└── tests/
-    └── TubeHarmonicsTests.cpp      # FFT spectral isolation, anti-aliasing & EQ tests
+# Linux (x86_64 VST3 + LV2 + Standalone)
+cmake -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DTUBEHARMONICS_COPY_PLUGIN=OFF
+cmake --build build-linux -j $(nproc)
+ctest --test-dir build-linux --output-on-failure
 ```

@@ -68,6 +68,8 @@ endif()
 
 if(APPLE)
     set(TUBEHARMONICS_FORMATS AU VST3 Standalone)
+elseif(UNIX)
+    set(TUBEHARMONICS_FORMATS VST3 LV2 Standalone)
 else()
     set(TUBEHARMONICS_FORMATS VST3 Standalone)
 endif()
@@ -86,6 +88,7 @@ juce_add_plugin(TubeHarmonics
     FORMATS ${TUBEHARMONICS_FORMATS}
     PRODUCT_NAME "TubeHarmonics"
     AU_MAIN_TYPE kAudioUnitType_Effect
+    LV2URI "https://lokalia.audio/plugins/tubeharmonics"
 )
 
 juce_add_binary_data(TubeHarmonicsAssets
