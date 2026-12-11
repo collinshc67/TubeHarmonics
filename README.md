@@ -80,3 +80,15 @@ cmake -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DTUBEHARMONICS_COPY_PL
 cmake --build build-linux -j $(nproc)
 ctest --test-dir build-linux --output-on-failure
 ```
+
+---
+
+## License
+
+Copyright (c) 2026 **Lokalia Audio**.
+
+TubeHarmonics is free and open-source software licensed under the **GNU Affero General Public License v3.0 (AGPLv3)** — see [LICENSE](LICENSE) for full terms.
+
+- You are free to download, use, study, and modify this plugin for personal or studio use.
+- If you redistribute or publish modified versions, you must retain the Lokalia Audio copyright notices and release the complete corresponding source code under **AGPLv3** (in line with JUCE 8's open-source license).
+

@@ -51,6 +51,7 @@ jobs:
       - name: Package macOS Plugins
         run: |
           mkdir -p dist
+          cp LICENSE dist/
           cp -R "$HOME/Library/Audio/Plug-Ins/Components/TubeHarmonics.component" dist/
           VST3_PATH="$HOME/Library/Audio/Plug-Ins/VST3/TubeHarmonics.vst3"
           if [ ! -d "$VST3_PATH" ]; then
@@ -58,7 +59,7 @@ jobs:
           fi
           codesign --force --deep --sign - "$VST3_PATH"
           cp -R "$VST3_PATH" dist/
-          (cd dist && zip -r ../TubeHarmonics-macOS-Universal.zip TubeHarmonics.component TubeHarmonics.vst3)
+          (cd dist && zip -r ../TubeHarmonics-macOS-Universal.zip TubeHarmonics.component TubeHarmonics.vst3 LICENSE)
 
       - name: Upload macOS Plugin Artifact
         uses: actions/upload-artifact@v4
@@ -87,6 +88,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item "LICENSE" "dist/"
           Copy-Item -Recurse "build-windows/TubeHarmonics_artefacts/Release/VST3/TubeHarmonics.vst3" "dist/"
           Copy-Item "build-windows/TubeHarmonics_artefacts/Release/Standalone/TubeHarmonics.exe" "dist/"
           Compress-Archive -Path "dist/*" -DestinationPath "TubeHarmonics-Windows-x64.zip" -Force
@@ -135,10 +137,11 @@ jobs:
       - name: Package Linux Plugins
         run: |
           mkdir -p dist
+          cp LICENSE dist/
           cp -R build-linux/TubeHarmonics_artefacts/Release/VST3/TubeHarmonics.vst3 dist/
           cp -R build-linux/TubeHarmonics_artefacts/Release/LV2/TubeHarmonics.lv2 dist/
           cp build-linux/TubeHarmonics_artefacts/Release/Standalone/TubeHarmonics dist/
-          tar -czf TubeHarmonics-Linux-x86_64.tar.gz -C dist TubeHarmonics.vst3 TubeHarmonics.lv2 TubeHarmonics
+          tar -czf TubeHarmonics-Linux-x86_64.tar.gz -C dist TubeHarmonics.vst3 TubeHarmonics.lv2 TubeHarmonics LICENSE
 
       - name: Upload Linux Plugin Artifact
         uses: actions/upload-artifact@v4
