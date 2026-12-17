@@ -172,3 +172,105 @@ jobs:
             release-assets/*.tar.gz \
             --title "TubeHarmonics $GITHUB_REF_NAME" \
             --generate-notes
+
+  publish-to-site:
+    name: Publish Builds to lokalialabs.com
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    needs: [ build-macos, build-windows, build-linux ]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check SITE_PUSH_TOKEN secret
+        id: check_token
+        env:
+          SITE_PUSH_TOKEN: ${{ secrets.SITE_PUSH_TOKEN }}
+        run: |
+          if [ -z "$SITE_PUSH_TOKEN" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "SITE_PUSH_TOKEN secret is not set; skipping automatic lokalialabs.com publish."
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout TubeHarmonics (for CMakeLists.txt version)
+        if: steps.check_token.outputs.configured == 'true'
+        uses: actions/checkout@v4
+        with:
+          path: plugin-repo
+
+      - name: Download All Platform Artifacts
+        if: steps.check_token.outputs.configured == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Checkout lokalialabs-site
+        if: steps.check_token.outputs.configured == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: collinshc67/lokalialabs-site
+          ref: main
+          token: ${{ secrets.SITE_PUSH_TOKEN }}
+          path: site-repo
+
+      - name: Update Downloads & release.json
+        if: steps.check_token.outputs.configured == 'true'
+        run: |
+          mkdir -p site-repo/downloads
+          cp release-assets/TubeHarmonics-macOS-Universal.zip site-repo/downloads/
+          cp release-assets/TubeHarmonics-Windows-x64.zip site-repo/downloads/
+          cp release-assets/TubeHarmonics-Linux-x86_64.tar.gz site-repo/downloads/
+
+          python3 - <<'PY'
+          import datetime, hashlib, json, os, re
+
+          cmake_text = open("plugin-repo/CMakeLists.txt", encoding="utf-8").read()
+          m = re.search(r"project\(\s*TubeHarmonics\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)", cmake_text)
+          version = m.group(1) if m else "1.0.0"
+
+          def inspect(filename, ext_label):
+              path = os.path.join("site-repo", "downloads", filename)
+              size_mb = os.path.getsize(path) / 1_000_000.0
+              h = hashlib.sha256()
+              with open(path, "rb") as f:
+                  for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                      h.update(chunk)
+              return {
+                  "file": filename,
+                  "size": f"{size_mb:.1f} MB {ext_label}",
+                  "sha256": h.hexdigest(),
+              }
+
+          meta = {
+              "version": version,
+              "updatedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "commit": os.environ.get("GITHUB_SHA", "")[:7],
+              "platforms": {
+                  "macos": inspect("TubeHarmonics-macOS-Universal.zip", "ZIP"),
+                  "windows": inspect("TubeHarmonics-Windows-x64.zip", "ZIP"),
+                  "linux": inspect("TubeHarmonics-Linux-x86_64.tar.gz", "TAR.GZ"),
+              },
+          }
+
+          with open("site-repo/downloads/release.json", "w", encoding="utf-8") as f:
+              json.dump(meta, f, indent=2)
+              f.write("\n")
+
+          print(f"Prepared TubeHarmonics v{version} release.json")
+          PY
+
+      - name: Commit & Push to lokalialabs-site
+        if: steps.check_token.outputs.configured == 'true'
+        working-directory: site-repo
+        run: |
+          VERSION=$(python3 -c 'import json; print(json.load(open("downloads/release.json"))["version"])')
+          git config user.name "Lokalia Labs Bot"
+          git config user.email "bot@lokalialabs.com"
+          git add downloads/
+          if git diff --cached --quiet; then
+            echo "No download changes to publish."
+            exit 0
+          fi
+          git commit -m "chore: publish TubeHarmonics v${VERSION} builds"
+          git push origin main
+
