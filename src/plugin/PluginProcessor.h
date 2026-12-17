@@ -63,6 +63,7 @@ public:
     void applyPreset(int presetIndex);
 
     // Lock-free telemetry for UI meters and live FFT spectrum
+    void setEditorOpen(bool open) noexcept { editorOpen_.store(open, std::memory_order_relaxed); }
     float getInputLevelL() const noexcept  { return inputLevelL_.load(std::memory_order_relaxed); }
     float getInputLevelR() const noexcept  { return inputLevelR_.load(std::memory_order_relaxed); }
     float getOutputLevelL() const noexcept { return outputLevelL_.load(std::memory_order_relaxed); }
@@ -114,6 +115,7 @@ private:
     std::atomic<int> pendingLatency_{ -1 };
     int lastReportedLatency_ = -1;
 
+    std::atomic<bool> editorOpen_{ false };
     std::atomic<float> inputLevelL_{ 0.0f };
     std::atomic<float> inputLevelR_{ 0.0f };
     std::atomic<float> outputLevelL_{ 0.0f };

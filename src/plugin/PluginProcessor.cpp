@@ -178,11 +178,15 @@ void TubeHarmonicsAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         buffer.clear(ch, 0, numSamples);
     }
 
-    // Input metering
-    const float inL = measurePeak(buffer, 0);
-    const float inR = (totalNumInputChannels > 1) ? measurePeak(buffer, 1) : inL;
-    inputLevelL_.store(inL, std::memory_order_relaxed);
-    inputLevelR_.store(inR, std::memory_order_relaxed);
+    const bool uiOpen = editorOpen_.load(std::memory_order_relaxed);
+
+    // Input metering (only needed when UI is open)
+    if (uiOpen) {
+        const float inL = measurePeak(buffer, 0);
+        const float inR = (totalNumInputChannels > 1) ? measurePeak(buffer, 1) : inL;
+        inputLevelL_.store(inL, std::memory_order_relaxed);
+        inputLevelR_.store(inR, std::memory_order_relaxed);
+    }
 
     // Sync parameters and process audio through vacuum-tube harmonic engine
     syncEngineParameters();
@@ -194,7 +198,7 @@ void TubeHarmonicsAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         triggerAsyncUpdate();
     }
 
-    const bool canTap = (static_cast<std::size_t>(numSamples) <= tapPrimary_.size());
+    const bool canTap = uiOpen && (static_cast<std::size_t>(numSamples) <= tapPrimary_.size());
     dsp::HarmonicTapBuffers taps;
     if (canTap) {
         taps.primary = tapPrimary_.data();
@@ -207,15 +211,17 @@ void TubeHarmonicsAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     engine_.process(buffer.getArrayOfWritePointers(), totalNumOutputChannels, numSamples,
                     canTap ? &taps : nullptr);
 
-    // Output metering
-    const float outL = measurePeak(buffer, 0);
-    const float outR = (totalNumOutputChannels > 1) ? measurePeak(buffer, 1) : outL;
-    outputLevelL_.store(outL, std::memory_order_relaxed);
-    outputLevelR_.store(outR, std::memory_order_relaxed);
+    if (uiOpen) {
+        // Output metering
+        const float outL = measurePeak(buffer, 0);
+        const float outR = (totalNumOutputChannels > 1) ? measurePeak(buffer, 1) : outL;
+        outputLevelL_.store(outL, std::memory_order_relaxed);
+        outputLevelR_.store(outR, std::memory_order_relaxed);
 
-    // Push combined output + separated per-order streams into lock-free FIFO for UI FFT display
-    if (canTap) {
-        pushSpectrumFrames(buffer, numSamples);
+        // Push combined output + separated per-order streams into lock-free FIFO for UI FFT display
+        if (canTap) {
+            pushSpectrumFrames(buffer, numSamples);
+        }
     }
 }
 

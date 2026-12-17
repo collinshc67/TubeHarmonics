@@ -100,6 +100,8 @@ private:
     float dispOutL_ = 0.0f;
     float dispOutR_ = 0.0f;
     float tubeGlow_ = 0.35f;
+    float lastPaintedGlow_ = -1.0f;
+    juce::Colour lastPaintedGlowCol_{};
 
     juce::Rectangle<int> tubeIconArea_;
     juce::Rectangle<int> harmonicPanelArea_;

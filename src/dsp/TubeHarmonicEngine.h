@@ -105,6 +105,13 @@ public:
     int getLatencySamples() const noexcept;
 
     /**
+     * Returns the effective oversampling factor (1, 2, or 4) for the current sample rate
+     * and oversampling toggle. Automatically scales down at high sample rates (2x at 88.2/96 kHz,
+     * 1x at >=176.4 kHz) so the internal nonlinear rate stays ~176.4-192 kHz without wasted CPU.
+     */
+    int getEffectiveOversampleFactor() const noexcept;
+
+    /**
      * Evaluates the static unit-amplitude transfer curve y = f(x) for x in [-1, 1],
      * used by the plugin UI's real-time transfer-curve visualizer.
      */
@@ -158,23 +165,20 @@ private:
         }
     };
 
-    struct HarmonicBandState {
-        DCBlocker dcH2;
-        DCBlocker dcH4;
+    // Per-band dual-pole RMS^2 tracker + fast-attack peak floor (updated once per 1x host sample).
+    // On steady tones peakEnv <= rRms so normalization is bit-identical to exact RMS; on fade-ins
+    // and rising attacks peakEnv tracks immediately so xBand/rBand never overshoots into hard clipping.
+    struct BandRmsState {
         double rmsSq1 = 0.0;
         double rmsSq2 = 0.0;
-
-        void prepare(double rate) noexcept {
-            dcH2.prepare(rate, 10.0);
-            dcH4.prepare(rate, 10.0);
-            reset();
-        }
+        double peakEnv = 0.0;
+        int peakHoldCount = 0;
 
         void reset() noexcept {
-            dcH2.reset();
-            dcH4.reset();
             rmsSq1 = 0.0;
             rmsSq2 = 0.0;
+            peakEnv = 0.0;
+            peakHoldCount = 0;
         }
     };
 
@@ -196,11 +200,13 @@ private:
     struct RateDomainState {
         double rmsSq1 = 0.0;
         double rmsSq2 = 0.0;
+        double peakEnv = 0.0;
+        int peakHoldCount = 0;
 
-        HarmonicBandState full;
-        HarmonicBandState low;      // < 180 Hz
-        HarmonicBandState lowMid;   // 180 Hz - 800 Hz
-        HarmonicBandState highMid;  // 800 Hz - 2.6 kHz
+        BandRmsState full;
+        BandRmsState low;           // < 180 Hz
+        BandRmsState lowMid;        // 180 Hz - 800 Hz
+        BandRmsState highMid;       // 800 Hz - 2.6 kHz
 
         LR4Filter lowLp;            // 180 Hz LR4 LP
         LR4Filter aboveLowHp;       // 180 Hz LR4 HP
@@ -208,27 +214,25 @@ private:
         LR4Filter lowMidLp;         // 800 Hz LR4 LP
         LR4Filter highMidHp;        // 800 Hz LR4 HP
 
+        // Consolidated linear even-order DC blockers (exact by linearity across summed bands)
+        DCBlocker dcH2;
+        DCBlocker dcH4;
+
         MillerSilkState silk;
 
         void prepare(double rate) noexcept {
             constexpr double kButterworthQ = 0.7071067811865476;
-            full.prepare(rate);
-            low.prepare(rate);
-            lowMid.prepare(rate);
-            highMid.prepare(rate);
-
             lowLp.setLowPass(rate, 180.0);
             aboveLowHp.setHighPass(rate, 180.0);
             midCeilingLp.setLowPass(rate, 2800.0, kButterworthQ);
             lowMidLp.setLowPass(rate, 800.0);
             highMidHp.setHighPass(rate, 800.0);
+            dcH2.prepare(rate, 10.0);
+            dcH4.prepare(rate, 10.0);
             reset();
         }
 
-        void reset() noexcept {
-            rmsSq1 = 0.0;
-            rmsSq2 = 0.0;
-            full.reset();
+        void resetCrossovers() noexcept {
             low.reset();
             lowMid.reset();
             highMid.reset();
@@ -237,6 +241,17 @@ private:
             midCeilingLp.reset();
             lowMidLp.reset();
             highMidHp.reset();
+        }
+
+        void reset() noexcept {
+            rmsSq1 = 0.0;
+            rmsSq2 = 0.0;
+            peakEnv = 0.0;
+            peakHoldCount = 0;
+            full.reset();
+            resetCrossovers();
+            dcH2.reset();
+            dcH4.reset();
             silk.reset();
         }
     };
@@ -245,17 +260,18 @@ private:
         Oversampler4x oversampler;
 
         RateDomainState domain1x;
-        RateDomainState domain4x;
+        RateDomainState domainOs; // Prepared at sampleRate * osFactor_ (2x or 4x)
 
         // Optional output Tube EQ filters (1x rate)
         BiquadFilter hpFilter;
         BiquadFilter lowShelf;
         BiquadFilter highShelf;
+        double lastEqWarmth = -1.0;
 
         void reset() noexcept {
             oversampler.reset();
             domain1x.reset();
-            domain4x.reset();
+            domainOs.reset();
             hpFilter.reset();
             lowShelf.reset();
             highShelf.reset();
@@ -271,44 +287,59 @@ private:
         double outGain = 1.0;
         double autoGain = 1.0;
         double eqWarmth = 0.0;
+        double antiImdBlend = 1.0;
     };
 
     static void computeHarmonicWeights(const TubeParameters& params,
                                        double& k2, double& k3, double& k4, double& k5) noexcept;
+    static double fastTanhPositive(double z) noexcept;
     static double softUnitBound(double v) noexcept;
     static double softPlateCeiling(double v) noexcept;
 
-    static void synthesizeBandHarmonics(double xBand,
-                                        double rFull,
-                                        double rmsAlpha,
-                                        HarmonicBandState& band,
-                                        double k2, double k3, double k4, double k5,
-                                        double& outH2, double& outH3, double& outH4, double& outH5) noexcept;
+    static void updateBandScale(double meanSq,
+                                double peakAbs,
+                                double invRFull4,
+                                double rmsAlpha1x,
+                                double peakRelease1x,
+                                int peakHoldSamples1x,
+                                BandRmsState& band,
+                                double& outInvRBand,
+                                double& outScale) noexcept;
 
-    SampleBreakdown processNonlinearSample(double x,
-                                           RateDomainState& dom,
-                                           double rmsAlpha,
-                                           double silkAlpha,
-                                           double k2, double k3, double k4, double k5,
-                                           double autoGain,
-                                           double mix,
-                                           bool antiImd) noexcept;
+    static inline void evaluateChebyshev(double xBand,
+                                         double invRBand,
+                                         double scale,
+                                         double k2, double k3, double k4, double k5,
+                                         double& outH2, double& outH3, double& outH4, double& outH5) noexcept;
 
-    void updateTubeEqFilters(double effectiveWarmth) noexcept;
+    template <int OsFactor, bool WriteTaps>
+    void processChannelBlock(ChannelState& ch,
+                             float* channelSamples,
+                             int numSamples,
+                             const SmoothedValues& startSmoothed,
+                             const SmoothedValues& targetSmoothed,
+                             bool isSteady,
+                             const HarmonicTapBuffers* taps,
+                             bool firstChannel,
+                             double invChannels,
+                             SmoothedValues& outEndSmoothed) noexcept;
+
+    void updateChannelEqFilters(ChannelState& ch, double effectiveWarmth) noexcept;
 
     double sampleRate_ = 48000.0;
     int numChannels_ = 2;
+    int osFactor_ = 4; // Adaptive oversampling multiplier when oversampling4x is enabled (4, 2, or 1)
     TubeParameters targetParams_{};
     SmoothedValues smoothed_{};
     bool firstBlock_ = true;
 
     double smoothCoeff_ = 0.01;
     double rmsAlpha1x_ = 0.001;
-    double rmsAlpha4x_ = 0.00025;
+    double peakRelease1x_ = 0.9994;
+    int peakHoldSamples1x_ = 480;
     double silkAlpha1x_ = 0.4;
-    double silkAlpha4x_ = 0.12;
+    double silkAlphaOs_ = 0.12;
 
-    double lastEqWarmth_ = -1.0;
     std::vector<ChannelState> channels_;
 };
 

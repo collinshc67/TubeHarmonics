@@ -528,6 +528,199 @@ void testAntiImdSuppression() {
           "3-band Anti-IMD preserves lush 504 Hz low-mid 2nd-harmonic warmth");
 }
 
+void testAdaptiveOversamplingAndTransitions() {
+    // 1. Verify sample-rate-aware oversampling factors and latency reporting
+    TubeHarmonicEngine eng48, eng96, eng192;
+    TubeParameters p;
+    p.oversampling4x = true;
+
+    eng48.prepare(48000.0, 256, 2);
+    eng48.setParameters(p);
+    eng96.prepare(96000.0, 256, 2);
+    eng96.setParameters(p);
+    eng192.prepare(192000.0, 256, 2);
+    eng192.setParameters(p);
+
+    check(eng48.getEffectiveOversampleFactor() == 4 && eng48.getLatencySamples() == 4,
+          "48 kHz uses 4x oversampling (internal 192 kHz, 4-sample latency)");
+    check(eng96.getEffectiveOversampleFactor() == 2 && eng96.getLatencySamples() == 3,
+          "96 kHz uses 2x oversampling (internal 192 kHz, 3-sample latency)");
+    check(eng192.getEffectiveOversampleFactor() == 1 && eng192.getLatencySamples() == 0,
+          "192 kHz bypasses redundant oversampling (1x, 0-sample latency)");
+
+    // 2. Verify 96 kHz 2x oversampling suppresses 15 kHz 5th-harmonic aliasing (75 kHz -> folded 21 kHz)
+    constexpr double sr96 = 96000.0;
+    constexpr std::size_t fftSize = 8192;
+    constexpr int fundBin = 1280; // exactly 15,000 Hz
+    const int foldedBin = static_cast<int>(fftSize) - (5 * fundBin); // 8192 - 6400 = 1792 (21,000 Hz)
+
+    auto run96 = [&](bool osEnabled) -> double {
+        const std::size_t warmup = 48000;
+        const std::size_t total = warmup + fftSize;
+        std::vector<float> sig(total);
+        for (std::size_t n = 0; n < total; ++n) {
+            sig[n] = static_cast<float>(0.5 * std::sin(2.0 * kPi * 15000.0 * static_cast<double>(n) / sr96));
+        }
+
+        TubeParameters tp;
+        tp.drive = 0.85f;
+        tp.h2 = 0.0f;
+        tp.h3 = 0.0f;
+        tp.h4 = 0.0f;
+        tp.h5 = 1.0f;
+        tp.mix = 1.0f;
+        tp.tubeEqEnabled = false;
+        tp.autoGainEnabled = true;
+        tp.oversampling4x = osEnabled;
+        tp.antiImdEnabled = false;
+
+        TubeHarmonicEngine eng;
+        eng.prepare(sr96, 256, 1);
+        eng.setParameters(tp);
+        for (std::size_t off = 0; off < total; off += 256) {
+            eng.processMono(sig.data() + off, static_cast<int>(std::min<std::size_t>(256, total - off)));
+        }
+
+        std::vector<std::complex<double>> data(fftSize);
+        for (std::size_t i = 0; i < fftSize; ++i) {
+            data[i] = std::complex<double>(sig[warmup + i], 0.0);
+        }
+        fft(data);
+        const double fundMag = std::abs(data[static_cast<std::size_t>(fundBin)]);
+        const double aliasMag = std::abs(data[static_cast<std::size_t>(foldedBin)]);
+        return toDb(aliasMag / std::max(fundMag, 1.0e-12));
+    };
+
+    const double alias96Off = run96(false);
+    const double alias96On  = run96(true);
+    std::cout << "  96 kHz 15 kHz H5 aliasing at 21 kHz: 1x=" << alias96Off
+              << " dBc, adaptive 2x=" << alias96On << " dBc\n";
+    check(alias96Off > -35.0, "96 kHz 1x mode exhibits expected aliasing for 75 kHz 5th harmonic");
+    check(alias96On < -90.0,  "96 kHz adaptive 2x oversampling suppresses 75 kHz aliasing below -90 dBc");
+
+    // 3. Verify click-free live toggling of Anti-IMD and Power bypass on a steady 440 Hz stereo sine
+    constexpr double sr48 = 48000.0;
+    constexpr int blk = 256;
+    constexpr int numBlocks = 60; // ~320 ms
+    TubeHarmonicEngine eng;
+    eng.prepare(sr48, blk, 2);
+    TubeParameters tp = TubeHarmonicEngine::getFactoryPresets()[0].params;
+    tp.drive = 0.75f;
+    eng.setParameters(tp);
+
+    float prevL = 0.0f;
+    float maxDelta = 0.0f;
+    int sampleIndex = 0;
+    std::vector<float> bufL(blk), bufR(blk);
+    float* ptrs[2] = { bufL.data(), bufR.data() };
+
+    for (int b = 0; b < numBlocks; ++b) {
+        if (b == 15) { tp.antiImdEnabled = false; eng.setParameters(tp); }
+        if (b == 30) { tp.antiImdEnabled = true;  eng.setParameters(tp); }
+        if (b == 40) { tp.bypassed = true;        eng.setParameters(tp); }
+        if (b == 50) { tp.bypassed = false;       eng.setParameters(tp); }
+
+        for (int i = 0; i < blk; ++i) {
+            const float v = static_cast<float>(0.4 * std::sin(2.0 * kPi * 440.0 * static_cast<double>(sampleIndex++) / sr48));
+            bufL[static_cast<std::size_t>(i)] = v;
+            bufR[static_cast<std::size_t>(i)] = v;
+        }
+        eng.process(ptrs, 2, blk);
+
+        if (b >= 5) { // ignore initial start-up
+            for (int i = 0; i < blk; ++i) {
+                const float cur = bufL[static_cast<std::size_t>(i)];
+                maxDelta = std::max(maxDelta, std::abs(cur - prevL));
+                prevL = cur;
+            }
+        } else {
+            prevL = bufL.back();
+        }
+    }
+
+    // Max slope of a 0.4-amp 440 Hz sine (+ harmonics) is ~0.045/sample; a click would jump >0.15
+    std::cout << "  Max sample-to-sample delta across Anti-IMD & Bypass toggles: " << maxDelta << "\n";
+    check(maxDelta < 0.08f, "Live Anti-IMD and Power bypass toggles remain click-free");
+}
+
+void testFadeInCleanliness() {
+    // Regression test for RMS-lag clipping during sine-wave fade-ins:
+    // A 300 ms linear fade-in of a 1 kHz sine through isolated H2 (or H3) must NOT
+    // generate spurious high-order clipping bursts (H4/H6/H8 or H5/H7/H9).
+    constexpr double sr = 48000.0;
+    constexpr double freq = 1000.0;
+    constexpr int total = 24000;   // 500 ms
+    constexpr int fadeLen = 14400; // 300 ms fade-in
+    constexpr int winSize = 2048;
+
+    auto measureWorstSpuriousDb = [&](bool testH2) -> double {
+        std::vector<float> sig(total);
+        for (int n = 0; n < total; ++n) {
+            const double env = (n < fadeLen) ? (static_cast<double>(n) / fadeLen) : 1.0;
+            sig[static_cast<std::size_t>(n)] =
+                static_cast<float>(0.5 * env * std::sin(2.0 * kPi * freq * static_cast<double>(n) / sr));
+        }
+
+        TubeParameters tp;
+        tp.drive = 0.65f;
+        tp.h2 = testH2 ? 1.0f : 0.0f;
+        tp.h3 = testH2 ? 0.0f : 1.0f;
+        tp.h4 = 0.0f;
+        tp.h5 = 0.0f;
+        tp.mix = 1.0f;
+        tp.tubeEqEnabled = false;
+        tp.autoGainEnabled = true;
+        tp.oversampling4x = true;
+        tp.antiImdEnabled = true;
+
+        TubeHarmonicEngine eng;
+        eng.prepare(sr, 256, 1);
+        eng.setParameters(tp);
+        for (int off = 0; off < total; off += 256) {
+            eng.processMono(sig.data() + off, std::min(256, total - off));
+        }
+
+        const int b1 = static_cast<int>(std::lround(freq * winSize / sr));
+        double worstSpurious = -200.0;
+
+        // Inspect windows across the entire fade-in (40 ms, 120 ms, 220 ms, 300 ms)
+        for (int start : { 1920, 5760, 10560, 14400 }) {
+            std::vector<std::complex<double>> data(winSize);
+            for (int i = 0; i < winSize; ++i) {
+                const double w = 0.5 * (1.0 - std::cos(2.0 * kPi * static_cast<double>(i) / (winSize - 1)));
+                data[static_cast<std::size_t>(i)] = std::complex<double>(sig[static_cast<std::size_t>(start + i)] * w, 0.0);
+            }
+            fft(data);
+
+            auto peakNear = [&](int bin) {
+                double m = 0.0;
+                for (int k = std::max(1, bin - 2); k <= std::min(winSize / 2 - 1, bin + 2); ++k) {
+                    m = std::max(m, std::abs(data[static_cast<std::size_t>(k)]));
+                }
+                return m;
+            };
+
+            const double h1 = peakNear(b1);
+            const int targetOrder = testH2 ? 2 : 3;
+            for (int order = 2; order <= 8; ++order) {
+                if (order == targetOrder) {
+                    continue;
+                }
+                worstSpurious = std::max(worstSpurious, toDb(peakNear(order * b1) / std::max(h1, 1.0e-12)));
+            }
+        }
+        return worstSpurious;
+    };
+
+    const double worstH2 = measureWorstSpuriousDb(true);
+    const double worstH3 = measureWorstSpuriousDb(false);
+    std::cout << "  300 ms fade-in worst spurious harmonic: H2-only=" << std::fixed << std::setprecision(2)
+              << worstH2 << " dBc, H3-only=" << worstH3 << " dBc\n";
+
+    check(worstH2 < -55.0, "Pure H2 fade-in keeps spurious higher harmonics below -55 dBc");
+    check(worstH3 < -55.0, "Pure H3 fade-in keeps spurious higher harmonics below -55 dBc");
+}
+
 } // namespace
 
 int main() {
@@ -556,6 +749,12 @@ int main() {
 
     std::cout << "\n7. Anti-IMD Dual-Band Crinkle Suppression (60 Hz + 6 kHz):\n";
     testAntiImdSuppression();
+
+    std::cout << "\n8. Adaptive Oversampling (48/96/192 kHz) & Click-Free Toggles:\n";
+    testAdaptiveOversamplingAndTransitions();
+
+    std::cout << "\n9. Sine-Wave Fade-In Artifact Rejection:\n";
+    testFadeInCleanliness();
 
     std::cout << "\n========================================\n";
     if (gFailures == 0) {

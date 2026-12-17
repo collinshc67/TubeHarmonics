@@ -77,6 +77,9 @@ public:
                                             (driveContribution + harmContribution + warmthBoost + signalPulse) * activeMix);
         }
 
+        const float prevBrightness = brightness_;
+        const bool prevBypassed = bypassed_;
+
         // Smooth tungsten thermal inertia (heats up promptly, cools completely to 0 when Power is OFF)
         const float rate = (targetBrightness > brightness_) ? 0.20f : 0.14f;
         brightness_ += rate * (targetBrightness - brightness_);
@@ -85,11 +88,15 @@ public:
         }
         oddBias_    += 0.18f * (oddRatio - oddBias_);
         bypassed_    = params.bypassed;
-        phase_      += 0.085f;
-        if (phase_ > juce::MathConstants<float>::twoPi) {
-            phase_ -= juce::MathConstants<float>::twoPi;
+        if (!bypassed_ || brightness_ > 0.0f) {
+            phase_ += 0.085f;
+            if (phase_ > juce::MathConstants<float>::twoPi) {
+                phase_ -= juce::MathConstants<float>::twoPi;
+            }
+            repaint();
+        } else if (prevBypassed != bypassed_ || prevBrightness > 0.0f) {
+            repaint();
         }
-        repaint();
     }
 
     float getCurrentGlow() const noexcept {
@@ -117,7 +124,6 @@ public:
         const auto hotCoreCol = glowCol.interpolatedWith(juce::Colour(0xfffff2cc), 0.55f);
 
         const auto& meta = getMeta(model_);
-        const auto& imgs = images_[static_cast<std::size_t>(model_)];
 
         // 1. Deep dark-room listening chamber background
         {
@@ -151,6 +157,11 @@ public:
                 deckLineY - imgH + 4.0f,
                 imgW,
                 imgH);
+
+            // Pre-scale the active model's PNG layers once per model/size (avoids expensive
+            // high-quality software resampling 120+ times/sec on low-spec CPUs)
+            ensureScaledCache(imgW, imgH);
+            const auto& imgs = scaledCache_;
 
             const float fx = imgRect.getX() + meta.filamentX * imgRect.getWidth();
             const float fy = imgRect.getY() + meta.filamentY * imgRect.getHeight();
@@ -213,6 +224,7 @@ public:
                         const auto reflTransform = juce::AffineTransform::scale(1.0f, -reflScaleY)
                                                        .translated(0.0f, deckLineY + deckLineY * reflScaleY + 2.0f);
                         g.addTransform(reflTransform);
+                        g.setImageResamplingQuality(juce::Graphics::mediumResamplingQuality);
                         g.setOpacity(0.45f * normGlow);
                         g.drawImage(imgs.bloom, imgRect, juce::RectanglePlacement::stretchToFit);
                     }
@@ -225,8 +237,8 @@ public:
                 g.drawEllipse(bounds.getCentreX() - imgW * 0.34f, deckLineY - 3.5f, imgW * 0.68f, 9.0f, 0.9f);
             }
 
-            // 4. Photorealistic 3-Layer Vacuum Tube Compositing
-            g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
+            // 4. Photorealistic 3-Layer Vacuum Tube Compositing (fast blit from pre-scaled cache)
+            g.setImageResamplingQuality(juce::Graphics::mediumResamplingQuality);
 
             // Layer A: Unlit / Standby physical glass & chrome dome (always solid 100%)
             if (imgs.dark.isValid()) {
@@ -359,8 +371,37 @@ private:
         };
     }
 
+    void ensureScaledCache(float imgW, float imgH) {
+        const auto* disp = juce::Desktop::getInstance().getDisplays().getDisplayForRect(getScreenBounds());
+        const float scale = (disp != nullptr) ? juce::jlimit(1.0f, 2.0f, static_cast<float>(disp->scale)) : 1.0f;
+        const int targetW = std::max(1, juce::roundToInt(imgW * scale));
+        const int targetH = std::max(1, juce::roundToInt(imgH * scale));
+
+        if (cachedModel_ == model_ && cachedScaledW_ == targetW && cachedScaledH_ == targetH) {
+            return;
+        }
+
+        const auto& src = images_[static_cast<std::size_t>(model_)];
+        auto scaleImg = [targetW, targetH](const juce::Image& img) {
+            return img.isValid()
+                       ? img.rescaled(targetW, targetH, juce::Graphics::highResamplingQuality)
+                       : juce::Image{};
+        };
+
+        scaledCache_.dark  = scaleImg(src.dark);
+        scaledCache_.lit   = scaleImg(src.lit);
+        scaledCache_.bloom = scaleImg(src.bloom);
+        cachedModel_ = model_;
+        cachedScaledW_ = targetW;
+        cachedScaledH_ = targetH;
+    }
+
     std::array<TubeImages, kNumModels> images_{};
+    TubeImages scaledCache_{};
     TubeModel model_ = TubeModel::Triode300B;
+    TubeModel cachedModel_ = TubeModel::Triode300B;
+    int cachedScaledW_ = 0;
+    int cachedScaledH_ = 0;
     float brightness_ = 0.50f;
     float oddBias_ = 0.15f;
     float phase_ = 0.0f;

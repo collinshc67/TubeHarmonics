@@ -101,6 +101,20 @@ public:
     }
 
     /**
+     * Upsamples one input sample into 2 samples at 2x sample rate (Stage 1: >124 dB stopband).
+     */
+    inline void upsample2x(double in, std::array<double, 2>& out2x) noexcept {
+        up1_.upsample(in, out2x[0], out2x[1]);
+    }
+
+    /**
+     * Downsamples 2 samples at 2x sample rate back to 1 sample at 1x sample rate.
+     */
+    inline double downsample2x(const std::array<double, 2>& in2x) noexcept {
+        return down1_.downsample(in2x[0], in2x[1]);
+    }
+
+    /**
      * Upsamples one input sample into 4 samples at 4x sample rate.
      */
     inline void upsample(double in, std::array<double, 4>& out4x) noexcept {
@@ -125,6 +139,10 @@ public:
      */
     static constexpr double getLatencySamples() noexcept {
         return 3.5;
+    }
+
+    static constexpr double getLatencySamples2x() noexcept {
+        return 2.5;
     }
 
 private:

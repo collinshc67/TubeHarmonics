@@ -81,6 +81,7 @@ TubeHarmonicsAudioProcessorEditor::TubeHarmonicsAudioProcessorEditor(TubeHarmoni
     powerButton_.setMouseCursor(juce::MouseCursor::PointingHandCursor);
     powerButton_.setTooltip("Master Power: turns off vacuum tube and bypasses all processing");
     addAndMakeVisible(powerButton_);
+    oversampleButton_.setTooltip("Adaptive Oversampling: anti-aliases harmonics cleanly (~176-192 kHz internal: 4x at 44.1/48 kHz, 2x at 88.2/96 kHz, 1x at >=176.4 kHz)");
     addAndMakeVisible(oversampleButton_);
     addAndMakeVisible(tubeEqButton_);
     addAndMakeVisible(autoGainButton_);
@@ -185,11 +186,13 @@ TubeHarmonicsAudioProcessorEditor::TubeHarmonicsAudioProcessorEditor(TubeHarmoni
 
     // Heroic proportions tailored for SoundSource, eqMac Pro, and DAWs with full photorealistic tube bay
     setSize(860, 568);
-    startTimerHz(30);
+    processor_.setEditorOpen(true);
+    startTimerHz(24);
 }
 
 TubeHarmonicsAudioProcessorEditor::~TubeHarmonicsAudioProcessorEditor() {
     stopTimer();
+    processor_.setEditorOpen(false);
     setLookAndFeel(nullptr);
 }
 
@@ -209,6 +212,15 @@ void TubeHarmonicsAudioProcessorEditor::setHarmonicWeights(float h2, float h3, f
 }
 
 void TubeHarmonicsAudioProcessorEditor::timerCallback() {
+    // Pause FFTs, repaints, and audio-thread spectrum taps whenever Standalone or plugin UI is minimized/hidden
+    const auto* peer = getPeer();
+    const bool uiVisible = isShowing() && (peer == nullptr || !peer->isMinimised());
+    if (!uiVisible) {
+        processor_.setEditorOpen(false);
+        return;
+    }
+    processor_.setEditorOpen(true);
+
     const auto p = processor_.getCurrentTubeParameters();
 
     // Keep dropdown & tube visual synced if the host switched presets externally
@@ -235,6 +247,12 @@ void TubeHarmonicsAudioProcessorEditor::timerCallback() {
     outputValue_.setText(sign + juce::String(p.outputGainDb, 1) + " dB", juce::dontSendNotification);
 
     // Smooth stereo level meters and dynamic vacuum-tube filament glow
+    const float prevInL  = dispInL_;
+    const float prevInR  = dispInR_;
+    const float prevOutL = dispOutL_;
+    const float prevOutR = dispOutR_;
+    const float prevTubeGlow = tubeGlow_;
+
     dispInL_  = smoothMeter(dispInL_,  processor_.getInputLevelL());
     dispInR_  = smoothMeter(dispInR_,  processor_.getInputLevelR());
     dispOutL_ = smoothMeter(dispOutL_, processor_.getOutputLevelL());
@@ -253,8 +271,25 @@ void TubeHarmonicsAudioProcessorEditor::timerCallback() {
     tubeVisual_.updateState(p, audioEnergy);
     visualizer_.updateFromAudio();
 
-    // Repaint chassis light spill, header icon, and stereo meters
-    repaint();
+    // Only repaint the full 860x568 chassis when ambient light spill noticeably changes;
+    // otherwise repaint just the small meter & header icon regions to keep low-spec GPUs/CPUs light.
+    const float liveGlow = juce::jlimit(0.0f, 1.0f, tubeVisual_.getCurrentGlow());
+    const auto liveCol = tubeVisual_.getCurrentGlowColour();
+    if (std::abs(liveGlow - lastPaintedGlow_) > 0.012f || liveCol != lastPaintedGlowCol_) {
+        lastPaintedGlow_ = liveGlow;
+        lastPaintedGlowCol_ = liveCol;
+        repaint();
+    } else {
+        if (std::abs(dispInL_ - prevInL) > 1.0e-4f || std::abs(dispInR_ - prevInR) > 1.0e-4f) {
+            repaint(inMeterArea_);
+        }
+        if (std::abs(dispOutL_ - prevOutL) > 1.0e-4f || std::abs(dispOutR_ - prevOutR) > 1.0e-4f) {
+            repaint(outMeterArea_);
+        }
+        if (std::abs(tubeGlow_ - prevTubeGlow) > 0.003f) {
+            repaint(tubeIconArea_);
+        }
+    }
 }
 
 void TubeHarmonicsAudioProcessorEditor::drawVacuumTubeGlow(juce::Graphics& g,
@@ -358,14 +393,29 @@ void TubeHarmonicsAudioProcessorEditor::paint(juce::Graphics& g) {
     // Glowing tube filament icon
     drawVacuumTubeGlow(g, tubeIconArea_.toFloat());
 
-    // Brand Title & Subtitle
+    // Brand Title, Version Badge & Subtitle
+    const auto titleFont = juce::Font(juce::FontOptions().withHeight(18.0f).withStyle("Bold"));
     g.setColour(Palette::textPrimary);
-    g.setFont(juce::Font(juce::FontOptions().withHeight(18.0f).withStyle("Bold")));
-    g.drawText("TUBE HARMONICS", 56, 10, 210, 22, juce::Justification::left, false);
+    g.setFont(titleFont);
+    g.drawText("TUBE HARMONICS", 56, 10, 180, 22, juce::Justification::left, false);
+
+    const float titleW = juce::GlyphArrangement::getStringWidth(titleFont, "TUBE HARMONICS");
+    const float badgeX = std::min(56.0f + titleW + 8.0f, 226.0f);
+    const juce::String versionText = juce::String("v") + JucePlugin_VersionString;
+    const auto verFont = juce::Font(juce::FontOptions().withHeight(10.0f).withStyle("Bold"));
+    const float verW = std::max(38.0f, juce::GlyphArrangement::getStringWidth(verFont, versionText) + 10.0f);
+    const juce::Rectangle<float> verBadge(badgeX, 13.5f, std::min(verW, 274.0f - badgeX), 15.0f);
+    g.setColour(Palette::panelBg);
+    g.fillRoundedRectangle(verBadge, 4.0f);
+    g.setColour(Palette::panelBorder.brighter(0.15f));
+    g.drawRoundedRectangle(verBadge, 4.0f, 1.0f);
+    g.setColour(Palette::textMuted);
+    g.setFont(verFont);
+    g.drawText(versionText, verBadge, juce::Justification::centred, false);
 
     g.setColour(Palette::evenAmber.withAlpha(0.85f));
     g.setFont(juce::Font(juce::FontOptions().withHeight(9.5f).withStyle("Bold")));
-    g.drawText("LOKALIA AUDIO - VACUUM TUBE EMULATOR", 56, 31, 236, 14, juce::Justification::left, false);
+    g.drawText("LOKALIA AUDIO - VACUUM TUBE EMULATOR", 56, 31, 224, 14, juce::Justification::left, false);
 
     // Harmonic Order Mixer panel card (catches warm grazing light from the tube on its left side!)
     {

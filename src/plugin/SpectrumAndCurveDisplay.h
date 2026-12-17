@@ -63,24 +63,41 @@ public:
             totalPulled += n;
         }
 
+        auto decayChannel = [this](StreamIndex streamIdx) {
+            bool changed = false;
+            for (float& db : smoothedSpectraDb_[streamIdx]) {
+                if (db > kMinDb) {
+                    db = std::max(kMinDb, db - 1.5f);
+                    changed = true;
+                }
+            }
+            return changed;
+        };
+
+        bool needsRepaint = false;
         if (totalPulled > 0) {
+            needsRepaint = true;
             if (ordersToggle_.getToggleState()) {
+                const auto p = processor_.getCurrentTubeParameters();
+                const bool harmActive = !p.bypassed && p.drive > 1.0e-4f && p.mix > 1.0e-4f;
                 computeSpectrumChannel(kPrimary);
-                computeSpectrumChannel(kH2);
-                computeSpectrumChannel(kH3);
-                computeSpectrumChannel(kH4);
-                computeSpectrumChannel(kH5);
+                if (harmActive && p.h2 > 1.0e-4f) computeSpectrumChannel(kH2); else decayChannel(kH2);
+                if (harmActive && p.h3 > 1.0e-4f) computeSpectrumChannel(kH3); else decayChannel(kH3);
+                if (harmActive && p.h4 > 1.0e-4f) computeSpectrumChannel(kH4); else decayChannel(kH4);
+                if (harmActive && p.h5 > 1.0e-4f) computeSpectrumChannel(kH5); else decayChannel(kH5);
             } else {
                 computeSpectrumChannel(kCombined);
             }
         } else {
-            for (auto& spec : smoothedSpectraDb_) {
-                for (float& db : spec) {
-                    db = std::max(kMinDb, db - 1.5f);
+            for (std::size_t s = 0; s < kNumStreams; ++s) {
+                if (decayChannel(static_cast<StreamIndex>(s))) {
+                    needsRepaint = true;
                 }
             }
         }
-        repaint();
+        if (needsRepaint) {
+            repaint();
+        }
     }
 
     void resized() override {
