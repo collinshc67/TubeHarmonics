@@ -145,11 +145,11 @@ TubeHarmonicsAudioProcessorEditor::TubeHarmonicsAudioProcessorEditor(TubeHarmoni
     // Master stage rotary knobs
     configureRotaryKnob(driveSlider_,  Palette::oddCopper, 0.38);
     configureRotaryKnob(warmthSlider_, Palette::evenAmber, 0.35);
-    configureRotaryKnob(stageSlider_,  Palette::evenAmber, 0.35);
+    configureRotaryKnob(stageSlider_,  Palette::evenAmber, 0.00);
     configureRotaryKnob(mixSlider_,    Palette::evenAmber, 1.00);
     configureRotaryKnob(outputSlider_, Palette::textPrimary, 0.0);
 
-    stageSlider_.setTooltip("Tube Stage: stereo matched-pair L/R tube tolerance + Mid/Side harmonic bloom (dry signal stays 100% untouched; 0% = pure dual-mono)");
+    stageSlider_.setTooltip("Tube Stage: stereo matched-pair L/R tube tolerance + clean Mid/Side ambience (>200 Hz) and mono-compatible all-pass depth (0% = OFF / pure dual-mono)");
 
     addAndMakeVisible(driveSlider_);
     addAndMakeVisible(warmthSlider_);
@@ -165,7 +165,7 @@ TubeHarmonicsAudioProcessorEditor::TubeHarmonicsAudioProcessorEditor(TubeHarmoni
 
     configureLabel(driveValue_,  "38%",     11.5f, Palette::textPrimary, true);
     configureLabel(warmthValue_, "35%",     11.5f, Palette::textPrimary, true);
-    configureLabel(stageValue_,  "35%",     11.5f, Palette::textPrimary, true);
+    configureLabel(stageValue_,  "OFF",     11.5f, Palette::textPrimary, true);
     configureLabel(mixValue_,    "100%",    11.5f, Palette::textPrimary, true);
     configureLabel(outputValue_, "0.0 dB",  11.5f, Palette::textPrimary, true);
 

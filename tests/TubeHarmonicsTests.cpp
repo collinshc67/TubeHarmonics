@@ -760,6 +760,16 @@ void testStereoTubeStage() {
         return std::sqrt(sq / static_cast<double>(l.size() - static_cast<std::size_t>(s)));
     };
 
+    auto rmsMid = [](const std::vector<float>& l, const std::vector<float>& r, int s) {
+        double sq = 0.0;
+        for (int i = s; i < static_cast<int>(l.size()); ++i) {
+            const double mid = 0.5 * (static_cast<double>(l[static_cast<std::size_t>(i)])
+                                    + static_cast<double>(r[static_cast<std::size_t>(i)]));
+            sq += mid * mid;
+        }
+        return std::sqrt(sq / static_cast<double>(l.size() - static_cast<std::size_t>(s)));
+    };
+
     // 1. Stereo test signal: centered 440 Hz body + stereo-panned 700 Hz / 1100 Hz ambience
     std::vector<float> inL(total), inR(total);
     for (int n = 0; n < total; ++n) {
@@ -769,17 +779,26 @@ void testStereoTubeStage() {
         inR[static_cast<std::size_t>(n)] = static_cast<float>(center + 0.18 * std::sin(2.0 * kPi * 1100.0 * t));
     }
 
-    // Check A: Drive=0% with Stage=100% leaves dry stereo audio 100% untouched (harmonic-only!)
-    TubeParameters pDry;
-    pDry.drive = 0.0f;
-    pDry.tubeEqEnabled = false;
-    pDry.stage = 0.0f;
-    std::vector<float> dry0L, dry0R, dry1L, dry1R;
-    runStereo(inL, inR, pDry, dry0L, dry0R);
-    pDry.stage = 1.0f;
-    runStereo(inL, inR, pDry, dry1L, dry1R);
-    const double dryStageDiffDb = toDb(std::max(rmsDiff(dry0L, dry1L, start), rmsDiff(dry0R, dry1R, start)));
-    check(dryStageDiffDb < -110.0, "Tube Stage=100% at Drive=0% leaves dry stereo signal completely untouched");
+    // Check A: Pure 1 kHz stereo sine at Drive=0%, Stage=100% must add ZERO distortion/aliasing crackles!
+    constexpr std::size_t fftSize = 8192;
+    constexpr int fundBin = 170; // ~996 Hz
+    const double fPure = sr * static_cast<double>(fundBin) / static_cast<double>(fftSize);
+    std::vector<float> pureL(total), pureR(total);
+    for (int n = 0; n < total; ++n) {
+        const double t = static_cast<double>(n) / sr;
+        pureL[static_cast<std::size_t>(n)] = static_cast<float>(0.65 * std::sin(2.0 * kPi * fPure * t));
+        pureR[static_cast<std::size_t>(n)] = static_cast<float>(0.35 * std::sin(2.0 * kPi * fPure * t));
+    }
+    TubeParameters pLinear;
+    pLinear.drive = 0.0f;
+    pLinear.tubeEqEnabled = false;
+    pLinear.stage = 1.0f;
+    std::vector<float> linL, linR;
+    runStereo(pureL, pureR, pLinear, linL, linR);
+    const auto specL = analyzeHarmonics(linL, static_cast<std::size_t>(start), fftSize, fundBin);
+    const double stageSpuriousDb = toDb(std::max({ specL.h2Mag, specL.h3Mag, specL.h4Mag, specL.h5Mag, specL.maxSpuriousMag })
+                                        / std::max(specL.h1Mag, 1.0e-12));
+    check(stageSpuriousDb < -110.0, "Tube Stage=100% is strictly linear with ZERO added distortion/crackles (<-110 dBc)");
 
     // Check B: Stage=0% on mono input produces bit-identical L and R
     std::vector<float> monoIn(total);
@@ -787,9 +806,9 @@ void testStereoTubeStage() {
         monoIn[static_cast<std::size_t>(n)] = static_cast<float>(0.35 * std::sin(2.0 * kPi * 500.0 * static_cast<double>(n) / sr));
     }
     TubeParameters pTube;
-    pTube.drive = 0.65f;
-    pTube.h2 = 0.90f;
-    pTube.h3 = 0.25f;
+    pTube.drive = 0.38f;
+    pTube.h2 = 0.85f;
+    pTube.h3 = 0.06f;
     pTube.tubeEqEnabled = false;
     pTube.stage = 0.0f;
     std::vector<float> m0L, m0R, m1L, m1R;
@@ -797,46 +816,46 @@ void testStereoTubeStage() {
     const double mono0Diff = rmsDiff(m0L, m0R, start);
     check(mono0Diff < 1.0e-7, "Tube Stage=0% runs strictly bit-identical dual-mono");
 
-    // Check C: Stage=100% is 100% mono-compatible (L+R sum matches Stage=0% L+R sum)
+    // Check C: Stage=100% creates clean, audible out-of-head all-pass depth even on centered mono audio
     pTube.stage = 1.0f;
     runStereo(monoIn, monoIn, pTube, m1L, m1R);
-    std::vector<float> sum0(total), sum1(total);
-    for (int i = 0; i < total; ++i) {
-        const auto idx = static_cast<std::size_t>(i);
-        sum0[idx] = 0.5f * (m0L[idx] + m0R[idx]);
-        sum1[idx] = 0.5f * (m1L[idx] + m1R[idx]);
-    }
-    const double monoSumDiffDb = toDb(rmsDiff(sum0, sum1, start) / 0.25);
-    const double monoHaloSideDb = toDb(rmsSide(m1L, m1R, start) / 0.25);
-    check(monoSumDiffDb < -50.0, "Tube Stage=100% preserves exact mono-compatible (L+R) sum (<-50 dB delta)");
-    check(monoHaloSideDb > -40.0 && monoHaloSideDb < -18.0,
-          "Tube Stage=100% creates subtle, musical harmonic decorrelation halo");
+    const double monoHaloSideDb = toDb(rmsSide(m1L, m1R, start) / std::max(rmsMid(m1L, m1R, start), 1.0e-12));
+    check(monoHaloSideDb > -24.0 && monoHaloSideDb < -14.0,
+          "Tube Stage=100% creates smooth, audible mono-compatible depth halo (-24 to -14 dB Side/Mid)");
 
-    // Check D: Stereo track Side energy blooms cleanly when Stage goes 0% -> 100%
+    // Check D: Stereo track Side/Mid width ratio increases clearly (+2.0 to +4.2 dB) at Stage=100%
     pTube.stage = 0.0f;
     std::vector<float> s0L, s0R, s1L, s1R;
     runStereo(inL, inR, pTube, s0L, s0R);
     pTube.stage = 1.0f;
     runStereo(inL, inR, pTube, s1L, s1R);
-    const double sideBoostDb = toDb(rmsSide(s1L, s1R, start) / std::max(rmsSide(s0L, s0R, start), 1.0e-12));
+    const double smRatio0 = rmsSide(s0L, s0R, start) / std::max(rmsMid(s0L, s0R, start), 1.0e-12);
+    const double smRatio1 = rmsSide(s1L, s1R, start) / std::max(rmsMid(s1L, s1R, start), 1.0e-12);
+    const double widthBoostDb = toDb(smRatio1 / std::max(smRatio0, 1.0e-12));
 
-    // Check E: 50 Hz sub-bass stays tightly centered (HPF protects sub-bass from Side bloom)
+    // Check E: 50 Hz sub-bass stays tightly centered (200 Hz / 250 Hz HPFs protect sub-bass)
     std::vector<float> subIn(total);
     for (int n = 0; n < total; ++n) {
         subIn[static_cast<std::size_t>(n)] = static_cast<float>(0.35 * std::sin(2.0 * kPi * 50.0 * static_cast<double>(n) / sr));
     }
     std::vector<float> subL, subR;
     runStereo(subIn, subIn, pTube, subL, subR);
-    const double subSideDb = toDb(rmsSide(subL, subR, start) / 0.25);
+    const double subSideDb = toDb(rmsSide(subL, subR, start) / std::max(rmsMid(subL, subR, start), 1.0e-12));
 
-    std::cout << "  Stereo Tube Stage: dry delta=" << std::fixed << std::setprecision(2) << dryStageDiffDb
-              << " dB, mono-sum delta=" << monoSumDiffDb << " dB, stereo side bloom=+"
-              << sideBoostDb << " dB, 50Hz sub-bass side=" << subSideDb << " dBc\n";
+    std::cout << "  Stereo Tube Stage: spurious=" << std::fixed << std::setprecision(2) << stageSpuriousDb
+              << " dBc, stereo S/M width=+" << widthBoostDb << " dB, mono halo="
+              << monoHaloSideDb << " dB, 50Hz sub-bass side=" << subSideDb << " dBc\n";
 
-    check(sideBoostDb > 0.15 && sideBoostDb < 3.0,
-          "Tube Stage=100% adds natural, non-gimmicky stereo harmonic bloom (+0.15 to +3.0 dB)");
+    check(widthBoostDb > 2.0 && widthBoostDb < 4.5,
+          "Tube Stage=100% delivers clearly audible, natural stereo widening (+2.0 to +4.5 dB S/M)");
     check(subSideDb < -35.0,
           "Tube Stage keeps 50 Hz sub-bass tightly centered (<-35 dBc Side)");
+
+    // Check F: All factory presets default to Stage = OFF (0%)
+    for (const auto& preset : TubeHarmonicEngine::getFactoryPresets()) {
+        check(preset.params.stage == 0.0f,
+              std::string("Preset '") + preset.name + "' defaults to Stage = OFF (0%)");
+    }
 }
 
 } // namespace

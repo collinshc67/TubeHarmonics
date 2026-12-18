@@ -25,7 +25,7 @@ struct TubeParameters {
     bool oversampling4x = true;   // Toggle 4x anti-aliasing oversampling
     bool bypassed = false;        // True when master Power switch is OFF
     bool antiImdEnabled = true;   // 3-band LR4 + Miller silk harmonic sidechain to eliminate IMD crinkle
-    float stage = 0.35f;          // 0.0 .. 1.0 (stereo tube pair mismatch + Mid/Side harmonic bloom)
+    float stage = 0.0f;           // 0.0 .. 1.0 (stereo matched-pair tolerance + linear M/S stage & all-pass depth)
 };
 
 struct TubePreset {
@@ -356,7 +356,6 @@ private:
                              int channelIndex,
                              int activeChannels,
                              double invChannels,
-                             double* harmDeltaOut,
                              SmoothedValues& outEndSmoothed) noexcept;
 
     void updateChannelEqFilters(ChannelState& ch, double effectiveWarmth) noexcept;
@@ -375,13 +374,11 @@ private:
     double silkAlpha1x_ = 0.4;
     double silkAlphaOs_ = 0.12;
 
-    // 1x Stereo Tube Stage state (strictly harmonic-only, zero dry-signal modification)
+    // 1x purely linear Stereo Tube Stage filters (zero distortion, zero aliasing, 100% mono-compatible)
     BiquadFilter stageSideHp_;
     BiquadFilter stageMidHp_;
+    BiquadFilter stageMidLp_;
     FirstOrderAllpass stageAllpass_;
-    double stageSideDelay1_ = 0.0;
-    double stageSideDelay2_ = 0.0;
-    std::array<std::vector<double>, 2> harmScratch_;
 
     std::vector<ChannelState> channels_;
 };

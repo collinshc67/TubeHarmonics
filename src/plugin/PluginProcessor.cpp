@@ -95,7 +95,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout TubeHarmonicsAudioProcessor:
 
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{ ParamIDs::stage, 1 }, "Tube Stage",
-        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.35f, pctAttrs));
+        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.0f, pctAttrs));
 
     params.push_back(std::make_unique<juce::AudioParameterBool>(
         juce::ParameterID{ ParamIDs::tubeEq, 1 }, "Tube EQ Voicing", true));
