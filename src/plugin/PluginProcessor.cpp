@@ -28,6 +28,7 @@ TubeHarmonicsAudioProcessor::TubeHarmonicsAudioProcessor()
     mixParam_          = apvts_.getRawParameterValue(ParamIDs::mix);
     outputGainParam_   = apvts_.getRawParameterValue(ParamIDs::outputGain);
     warmthParam_       = apvts_.getRawParameterValue(ParamIDs::warmth);
+    stageParam_        = apvts_.getRawParameterValue(ParamIDs::stage);
     tubeEqParam_       = apvts_.getRawParameterValue(ParamIDs::tubeEq);
     autoGainParam_     = apvts_.getRawParameterValue(ParamIDs::autoGain);
     oversample4xParam_ = apvts_.getRawParameterValue(ParamIDs::oversample4x);
@@ -92,6 +93,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout TubeHarmonicsAudioProcessor:
         juce::ParameterID{ ParamIDs::warmth, 1 }, "Tube Warmth",
         juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.35f, pctAttrs));
 
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        juce::ParameterID{ ParamIDs::stage, 1 }, "Tube Stage",
+        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.35f, pctAttrs));
+
     params.push_back(std::make_unique<juce::AudioParameterBool>(
         juce::ParameterID{ ParamIDs::tubeEq, 1 }, "Tube EQ Voicing", true));
 
@@ -154,6 +159,7 @@ dsp::TubeParameters TubeHarmonicsAudioProcessor::getCurrentTubeParameters() cons
     p.mix             = mixParam_->load(std::memory_order_relaxed);
     p.outputGainDb    = outputGainParam_->load(std::memory_order_relaxed);
     p.warmth          = warmthParam_->load(std::memory_order_relaxed);
+    p.stage           = stageParam_->load(std::memory_order_relaxed);
     p.tubeEqEnabled   = tubeEqParam_->load(std::memory_order_relaxed) >= 0.5f;
     p.autoGainEnabled = autoGainParam_->load(std::memory_order_relaxed) >= 0.5f;
     p.oversampling4x  = oversample4xParam_->load(std::memory_order_relaxed) >= 0.5f;
@@ -341,6 +347,7 @@ void TubeHarmonicsAudioProcessor::applyPreset(int presetIndex) {
     setParam(ParamIDs::mix,          p.mix);
     setParam(ParamIDs::outputGain,   p.outputGainDb);
     setParam(ParamIDs::warmth,       p.warmth);
+    setParam(ParamIDs::stage,        p.stage);
     setParam(ParamIDs::tubeEq,       p.tubeEqEnabled ? 1.0f : 0.0f);
     setParam(ParamIDs::autoGain,     p.autoGainEnabled ? 1.0f : 0.0f);
     setParam(ParamIDs::oversample4x, p.oversampling4x ? 1.0f : 0.0f);

@@ -145,26 +145,32 @@ TubeHarmonicsAudioProcessorEditor::TubeHarmonicsAudioProcessorEditor(TubeHarmoni
     // Master stage rotary knobs
     configureRotaryKnob(driveSlider_,  Palette::oddCopper, 0.38);
     configureRotaryKnob(warmthSlider_, Palette::evenAmber, 0.35);
+    configureRotaryKnob(stageSlider_,  Palette::evenAmber, 0.35);
     configureRotaryKnob(mixSlider_,    Palette::evenAmber, 1.00);
     configureRotaryKnob(outputSlider_, Palette::textPrimary, 0.0);
 
+    stageSlider_.setTooltip("Tube Stage: stereo matched-pair L/R tube tolerance + Mid/Side harmonic bloom (dry signal stays 100% untouched; 0% = pure dual-mono)");
+
     addAndMakeVisible(driveSlider_);
     addAndMakeVisible(warmthSlider_);
+    addAndMakeVisible(stageSlider_);
     addAndMakeVisible(mixSlider_);
     addAndMakeVisible(outputSlider_);
 
     configureLabel(driveTitle_,  "DRIVE",   11.0f, Palette::textMuted, true);
     configureLabel(warmthTitle_, "WARMTH",  11.0f, Palette::textMuted, true);
+    configureLabel(stageTitle_,  "STAGE",   11.0f, Palette::textMuted, true);
     configureLabel(mixTitle_,    "MIX",     11.0f, Palette::textMuted, true);
     configureLabel(outputTitle_, "OUTPUT",  11.0f, Palette::textMuted, true);
 
     configureLabel(driveValue_,  "38%",     11.5f, Palette::textPrimary, true);
     configureLabel(warmthValue_, "35%",     11.5f, Palette::textPrimary, true);
+    configureLabel(stageValue_,  "35%",     11.5f, Palette::textPrimary, true);
     configureLabel(mixValue_,    "100%",    11.5f, Palette::textPrimary, true);
     configureLabel(outputValue_, "0.0 dB",  11.5f, Palette::textPrimary, true);
 
-    for (auto* lbl : { &driveTitle_, &warmthTitle_, &mixTitle_, &outputTitle_,
-                       &driveValue_, &warmthValue_, &mixValue_, &outputValue_ }) {
+    for (auto* lbl : { &driveTitle_, &warmthTitle_, &stageTitle_, &mixTitle_, &outputTitle_,
+                       &driveValue_, &warmthValue_, &stageValue_, &mixValue_, &outputValue_ }) {
         addAndMakeVisible(*lbl);
     }
 
@@ -176,6 +182,7 @@ TubeHarmonicsAudioProcessorEditor::TubeHarmonicsAudioProcessorEditor(TubeHarmoni
     h5Attach_         = std::make_unique<SliderAttachment>(apvts, ParamIDs::h5, h5Slider_);
     driveAttach_      = std::make_unique<SliderAttachment>(apvts, ParamIDs::drive, driveSlider_);
     warmthAttach_     = std::make_unique<SliderAttachment>(apvts, ParamIDs::warmth, warmthSlider_);
+    stageAttach_      = std::make_unique<SliderAttachment>(apvts, ParamIDs::stage, stageSlider_);
     mixAttach_        = std::make_unique<SliderAttachment>(apvts, ParamIDs::mix, mixSlider_);
     outputAttach_     = std::make_unique<SliderAttachment>(apvts, ParamIDs::outputGain, outputSlider_);
     powerAttach_      = std::make_unique<ButtonAttachment>(apvts, ParamIDs::power, powerButton_);
@@ -242,6 +249,8 @@ void TubeHarmonicsAudioProcessorEditor::timerCallback() {
                          juce::dontSendNotification);
     warmthSlider_.setEnabled(p.tubeEqEnabled);
     warmthSlider_.setAlpha(p.tubeEqEnabled ? 1.0f : 0.4f);
+    const int stagePct = juce::roundToInt(p.stage * 100.0f);
+    stageValue_.setText(stagePct > 0 ? (juce::String(stagePct) + "%") : "OFF", juce::dontSendNotification);
     mixValue_.setText(juce::String(juce::roundToInt(p.mix * 100.0f)) + "%", juce::dontSendNotification);
     const juce::String sign = (p.outputGainDb > 0.05f) ? "+" : "";
     outputValue_.setText(sign + juce::String(p.outputGainDb, 1) + " dB", juce::dontSendNotification);
@@ -581,25 +590,26 @@ void TubeHarmonicsAudioProcessorEditor::resized() {
         inMeterArea_ = inner.removeFromRight(36);
         inner.removeFromRight(14);
 
-        // 4 vintage rotary knobs: DRIVE, WARMTH, MIX, OUTPUT
-        const int knobColW = inner.getWidth() / 4;
+        // 5 vintage rotary knobs: DRIVE, WARMTH, STAGE, MIX, OUTPUT
+        const int knobColW = inner.getWidth() / 5;
         struct KnobCol {
             juce::Slider* slider;
             juce::Label* title;
             juce::Label* value;
         };
-        const KnobCol knobs[4] = {
+        const KnobCol knobs[5] = {
             { &driveSlider_,  &driveTitle_,  &driveValue_ },
             { &warmthSlider_, &warmthTitle_, &warmthValue_ },
+            { &stageSlider_,  &stageTitle_,  &stageValue_ },
             { &mixSlider_,    &mixTitle_,    &mixValue_ },
             { &outputSlider_, &outputTitle_, &outputValue_ }
         };
 
-        for (int i = 0; i < 4; ++i) {
+        for (int i = 0; i < 5; ++i) {
             auto col = inner.removeFromLeft(knobColW);
             knobs[i].title->setBounds(col.removeFromTop(15));
             knobs[i].value->setBounds(col.removeFromBottom(16));
-            knobs[i].slider->setBounds(col.reduced(10, 0));
+            knobs[i].slider->setBounds(col.reduced(8, 0));
         }
     }
 }

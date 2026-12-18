@@ -721,6 +721,124 @@ void testFadeInCleanliness() {
     check(worstH3 < -55.0, "Pure H3 fade-in keeps spurious higher harmonics below -55 dBc");
 }
 
+void testStereoTubeStage() {
+    constexpr double sr = 48000.0;
+    constexpr int total = 48000;
+    constexpr int start = 24000;
+
+    auto runStereo = [&](const std::vector<float>& inL, const std::vector<float>& inR,
+                         TubeParameters p, std::vector<float>& outL, std::vector<float>& outR) {
+        outL = inL;
+        outR = inR;
+        TubeHarmonicEngine eng;
+        eng.prepare(sr, 256, 2);
+        eng.setParameters(p);
+        for (int off = 0; off < total; off += 256) {
+            const int blk = std::min(256, total - off);
+            float* ptrs[2] = { outL.data() + off, outR.data() + off };
+            eng.process(ptrs, 2, blk);
+        }
+    };
+
+    auto rmsDiff = [](const std::vector<float>& a, const std::vector<float>& b, int s) {
+        double sq = 0.0;
+        for (int i = s; i < static_cast<int>(a.size()); ++i) {
+            const double d = static_cast<double>(a[static_cast<std::size_t>(i)])
+                           - static_cast<double>(b[static_cast<std::size_t>(i)]);
+            sq += d * d;
+        }
+        return std::sqrt(sq / static_cast<double>(a.size() - static_cast<std::size_t>(s)));
+    };
+
+    auto rmsSide = [](const std::vector<float>& l, const std::vector<float>& r, int s) {
+        double sq = 0.0;
+        for (int i = s; i < static_cast<int>(l.size()); ++i) {
+            const double side = 0.5 * (static_cast<double>(l[static_cast<std::size_t>(i)])
+                                     - static_cast<double>(r[static_cast<std::size_t>(i)]));
+            sq += side * side;
+        }
+        return std::sqrt(sq / static_cast<double>(l.size() - static_cast<std::size_t>(s)));
+    };
+
+    // 1. Stereo test signal: centered 440 Hz body + stereo-panned 700 Hz / 1100 Hz ambience
+    std::vector<float> inL(total), inR(total);
+    for (int n = 0; n < total; ++n) {
+        const double t = static_cast<double>(n) / sr;
+        const double center = 0.25 * std::sin(2.0 * kPi * 440.0 * t);
+        inL[static_cast<std::size_t>(n)] = static_cast<float>(center + 0.18 * std::sin(2.0 * kPi * 700.0 * t));
+        inR[static_cast<std::size_t>(n)] = static_cast<float>(center + 0.18 * std::sin(2.0 * kPi * 1100.0 * t));
+    }
+
+    // Check A: Drive=0% with Stage=100% leaves dry stereo audio 100% untouched (harmonic-only!)
+    TubeParameters pDry;
+    pDry.drive = 0.0f;
+    pDry.tubeEqEnabled = false;
+    pDry.stage = 0.0f;
+    std::vector<float> dry0L, dry0R, dry1L, dry1R;
+    runStereo(inL, inR, pDry, dry0L, dry0R);
+    pDry.stage = 1.0f;
+    runStereo(inL, inR, pDry, dry1L, dry1R);
+    const double dryStageDiffDb = toDb(std::max(rmsDiff(dry0L, dry1L, start), rmsDiff(dry0R, dry1R, start)));
+    check(dryStageDiffDb < -110.0, "Tube Stage=100% at Drive=0% leaves dry stereo signal completely untouched");
+
+    // Check B: Stage=0% on mono input produces bit-identical L and R
+    std::vector<float> monoIn(total);
+    for (int n = 0; n < total; ++n) {
+        monoIn[static_cast<std::size_t>(n)] = static_cast<float>(0.35 * std::sin(2.0 * kPi * 500.0 * static_cast<double>(n) / sr));
+    }
+    TubeParameters pTube;
+    pTube.drive = 0.65f;
+    pTube.h2 = 0.90f;
+    pTube.h3 = 0.25f;
+    pTube.tubeEqEnabled = false;
+    pTube.stage = 0.0f;
+    std::vector<float> m0L, m0R, m1L, m1R;
+    runStereo(monoIn, monoIn, pTube, m0L, m0R);
+    const double mono0Diff = rmsDiff(m0L, m0R, start);
+    check(mono0Diff < 1.0e-7, "Tube Stage=0% runs strictly bit-identical dual-mono");
+
+    // Check C: Stage=100% is 100% mono-compatible (L+R sum matches Stage=0% L+R sum)
+    pTube.stage = 1.0f;
+    runStereo(monoIn, monoIn, pTube, m1L, m1R);
+    std::vector<float> sum0(total), sum1(total);
+    for (int i = 0; i < total; ++i) {
+        const auto idx = static_cast<std::size_t>(i);
+        sum0[idx] = 0.5f * (m0L[idx] + m0R[idx]);
+        sum1[idx] = 0.5f * (m1L[idx] + m1R[idx]);
+    }
+    const double monoSumDiffDb = toDb(rmsDiff(sum0, sum1, start) / 0.25);
+    const double monoHaloSideDb = toDb(rmsSide(m1L, m1R, start) / 0.25);
+    check(monoSumDiffDb < -50.0, "Tube Stage=100% preserves exact mono-compatible (L+R) sum (<-50 dB delta)");
+    check(monoHaloSideDb > -40.0 && monoHaloSideDb < -18.0,
+          "Tube Stage=100% creates subtle, musical harmonic decorrelation halo");
+
+    // Check D: Stereo track Side energy blooms cleanly when Stage goes 0% -> 100%
+    pTube.stage = 0.0f;
+    std::vector<float> s0L, s0R, s1L, s1R;
+    runStereo(inL, inR, pTube, s0L, s0R);
+    pTube.stage = 1.0f;
+    runStereo(inL, inR, pTube, s1L, s1R);
+    const double sideBoostDb = toDb(rmsSide(s1L, s1R, start) / std::max(rmsSide(s0L, s0R, start), 1.0e-12));
+
+    // Check E: 50 Hz sub-bass stays tightly centered (HPF protects sub-bass from Side bloom)
+    std::vector<float> subIn(total);
+    for (int n = 0; n < total; ++n) {
+        subIn[static_cast<std::size_t>(n)] = static_cast<float>(0.35 * std::sin(2.0 * kPi * 50.0 * static_cast<double>(n) / sr));
+    }
+    std::vector<float> subL, subR;
+    runStereo(subIn, subIn, pTube, subL, subR);
+    const double subSideDb = toDb(rmsSide(subL, subR, start) / 0.25);
+
+    std::cout << "  Stereo Tube Stage: dry delta=" << std::fixed << std::setprecision(2) << dryStageDiffDb
+              << " dB, mono-sum delta=" << monoSumDiffDb << " dB, stereo side bloom=+"
+              << sideBoostDb << " dB, 50Hz sub-bass side=" << subSideDb << " dBc\n";
+
+    check(sideBoostDb > 0.15 && sideBoostDb < 3.0,
+          "Tube Stage=100% adds natural, non-gimmicky stereo harmonic bloom (+0.15 to +3.0 dB)");
+    check(subSideDb < -35.0,
+          "Tube Stage keeps 50 Hz sub-bass tightly centered (<-35 dBc Side)");
+}
+
 } // namespace
 
 int main() {
@@ -755,6 +873,9 @@ int main() {
 
     std::cout << "\n9. Sine-Wave Fade-In Artifact Rejection:\n";
     testFadeInCleanliness();
+
+    std::cout << "\n10. Stereo Tube Stage (Pair Tolerance + Mid/Side Harmonic Bloom):\n";
+    testStereoTubeStage();
 
     std::cout << "\n========================================\n";
     if (gFailures == 0) {

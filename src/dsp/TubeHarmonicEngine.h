@@ -25,6 +25,7 @@ struct TubeParameters {
     bool oversampling4x = true;   // Toggle 4x anti-aliasing oversampling
     bool bypassed = false;        // True when master Power switch is OFF
     bool antiImdEnabled = true;   // 3-band LR4 + Miller silk harmonic sidechain to eliminate IMD crinkle
+    float stage = 0.35f;          // 0.0 .. 1.0 (stereo tube pair mismatch + Mid/Side harmonic bloom)
 };
 
 struct TubePreset {
@@ -65,6 +66,7 @@ struct HarmonicTapBuffers {
  * - Double-precision DC blockers stripping even-order DC offset per order
  * - Parseval-exact RMS auto-gain compensation
  * - Optional vacuum-tube transformer EQ voicing (warm low-shelf + smooth high roll-off)
+ * - Stereo Tube Stage (matched-pair L/R tolerance + Mid/Side harmonic bloom, dry-signal untouched)
  * - Phase-coherent dry/wet mixing & click-free power bypass
  */
 class TubeHarmonicEngine {
@@ -162,6 +164,36 @@ private:
 
         inline double processSample(double x) noexcept {
             return s2.processSample(s1.processSample(x));
+        }
+    };
+
+    // Unity-magnitude 1st-order all-pass filter for subtle harmonic-only stereo phase decorrelation.
+    struct FirstOrderAllpass {
+        double coeff = 0.0;
+        double xPrev = 0.0;
+        double yPrev = 0.0;
+
+        void setFrequency(double rate, double freqHz) noexcept {
+            if (rate <= 0.0) {
+                coeff = 0.0;
+                return;
+            }
+            constexpr double kPi = 3.14159265358979323846;
+            const double fc = std::clamp(freqHz, 20.0, rate * 0.45);
+            const double t = std::tan(kPi * fc / rate);
+            coeff = (t - 1.0) / (t + 1.0);
+        }
+
+        void reset() noexcept {
+            xPrev = 0.0;
+            yPrev = 0.0;
+        }
+
+        inline double processSample(double x) noexcept {
+            const double y = coeff * (x - yPrev) + xPrev;
+            xPrev = x;
+            yPrev = y;
+            return y;
         }
     };
 
@@ -288,6 +320,7 @@ private:
         double autoGain = 1.0;
         double eqWarmth = 0.0;
         double antiImdBlend = 1.0;
+        double stage = 0.0;
     };
 
     static void computeHarmonicWeights(const TubeParameters& params,
@@ -320,8 +353,10 @@ private:
                              const SmoothedValues& targetSmoothed,
                              bool isSteady,
                              const HarmonicTapBuffers* taps,
-                             bool firstChannel,
+                             int channelIndex,
+                             int activeChannels,
                              double invChannels,
+                             double* harmDeltaOut,
                              SmoothedValues& outEndSmoothed) noexcept;
 
     void updateChannelEqFilters(ChannelState& ch, double effectiveWarmth) noexcept;
@@ -339,6 +374,14 @@ private:
     int peakHoldSamples1x_ = 480;
     double silkAlpha1x_ = 0.4;
     double silkAlphaOs_ = 0.12;
+
+    // 1x Stereo Tube Stage state (strictly harmonic-only, zero dry-signal modification)
+    BiquadFilter stageSideHp_;
+    BiquadFilter stageMidHp_;
+    FirstOrderAllpass stageAllpass_;
+    double stageSideDelay1_ = 0.0;
+    double stageSideDelay2_ = 0.0;
+    std::array<std::vector<double>, 2> harmScratch_;
 
     std::vector<ChannelState> channels_;
 };

@@ -66,11 +66,13 @@ private:
     // Master stage rotary knobs
     juce::Slider driveSlider_;
     juce::Slider warmthSlider_;
+    juce::Slider stageSlider_;
     juce::Slider mixSlider_;
     juce::Slider outputSlider_;
 
     juce::Label driveTitle_{}, driveValue_{};
     juce::Label warmthTitle_{}, warmthValue_{};
+    juce::Label stageTitle_{}, stageValue_{};
     juce::Label mixTitle_{}, mixValue_{};
     juce::Label outputTitle_{}, outputValue_{};
 
@@ -85,6 +87,7 @@ private:
 
     std::unique_ptr<SliderAttachment> driveAttach_;
     std::unique_ptr<SliderAttachment> warmthAttach_;
+    std::unique_ptr<SliderAttachment> stageAttach_;
     std::unique_ptr<SliderAttachment> mixAttach_;
     std::unique_ptr<SliderAttachment> outputAttach_;
 

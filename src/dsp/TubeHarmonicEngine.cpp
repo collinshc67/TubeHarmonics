@@ -27,7 +27,7 @@ inline double onePoleLpAlpha(double sampleRate, double cutoffHz) noexcept {
 }
 } // namespace
 
-void TubeHarmonicEngine::prepare(double sampleRate, int /*maxBlockSize*/, int numChannels) {
+void TubeHarmonicEngine::prepare(double sampleRate, int maxBlockSize, int numChannels) {
     sampleRate_ = (sampleRate > 0.0) ? sampleRate : 48000.0;
     numChannels_ = std::max(1, numChannels);
 
@@ -61,6 +61,21 @@ void TubeHarmonicEngine::prepare(double sampleRate, int /*maxBlockSize*/, int nu
     silkAlpha1x_ = onePoleLpAlpha(sampleRate_, kMillerSilkHz);
     silkAlphaOs_ = onePoleLpAlpha(sampleRate_ * static_cast<double>(osFactor_), kMillerSilkHz);
 
+    // Stereo Tube Stage filters (1x rate, applied strictly to harmonic delta so dry audio & sub-bass stay untouched)
+    constexpr double kButterworthQ = 0.7071067811865476;
+    stageSideHp_.setHighPass(sampleRate_, 120.0, kButterworthQ);
+    stageMidHp_.setHighPass(sampleRate_, 250.0, kButterworthQ);
+    stageAllpass_.setFrequency(sampleRate_, 1400.0);
+    stageSideHp_.reset();
+    stageMidHp_.reset();
+    stageAllpass_.reset();
+    stageSideDelay1_ = 0.0;
+    stageSideDelay2_ = 0.0;
+
+    const std::size_t scratchLen = static_cast<std::size_t>(std::max(maxBlockSize, 4096));
+    harmScratch_[0].assign(scratchLen, 0.0);
+    harmScratch_[1].assign(scratchLen, 0.0);
+
     const double osRate = sampleRate_ * static_cast<double>(osFactor_);
     const double effMix = targetParams_.bypassed ? 0.0 : static_cast<double>(targetParams_.mix);
     const double initWarmth = targetParams_.tubeEqEnabled ? static_cast<double>(targetParams_.warmth) * effMix : 0.0;
@@ -80,6 +95,11 @@ void TubeHarmonicEngine::reset() noexcept {
     for (auto& ch : channels_) {
         ch.reset();
     }
+    stageSideHp_.reset();
+    stageMidHp_.reset();
+    stageAllpass_.reset();
+    stageSideDelay1_ = 0.0;
+    stageSideDelay2_ = 0.0;
     firstBlock_ = true;
 }
 
@@ -93,6 +113,7 @@ void TubeHarmonicEngine::setParameters(const TubeParameters& params) noexcept {
     targetParams_.mix = std::clamp(params.mix, 0.0f, 1.0f);
     targetParams_.outputGainDb = std::clamp(params.outputGainDb, -12.0f, 12.0f);
     targetParams_.warmth = std::clamp(params.warmth, 0.0f, 1.0f);
+    targetParams_.stage = std::clamp(params.stage, 0.0f, 1.0f);
 }
 
 void TubeHarmonicEngine::computeHarmonicWeights(const TubeParameters& params,
@@ -233,13 +254,17 @@ void TubeHarmonicEngine::processChannelBlock(ChannelState& ch,
                                              const SmoothedValues& targetSmoothed,
                                              bool isSteady,
                                              const HarmonicTapBuffers* taps,
-                                             bool firstChannel,
+                                             int channelIndex,
+                                             int activeChannels,
                                              double invChannels,
+                                             double* harmDeltaOut,
                                              SmoothedValues& outEndSmoothed) noexcept {
     SmoothedValues s = startSmoothed;
     RateDomainState& dom = (OsFactor > 1) ? ch.domainOs : ch.domain1x;
     const double silkAlpha = (OsFactor > 1) ? silkAlphaOs_ : silkAlpha1x_;
     constexpr double invOs = 1.0 / static_cast<double>(OsFactor);
+    const bool firstChannel = (channelIndex == 0);
+    const double lrSign = (activeChannels >= 2) ? ((channelIndex == 0) ? 1.0 : -1.0) : 0.0;
 
     if (isSteady) {
         updateChannelEqFilters(ch, s.eqWarmth);
@@ -276,6 +301,9 @@ void TubeHarmonicEngine::processChannelBlock(ChannelState& ch,
 
                 const double outSample = y * outGain;
                 channelSamples[n] = static_cast<float>((std::abs(outSample) < 1.0e-20) ? 0.0 : outSample);
+                if (harmDeltaOut != nullptr) {
+                    harmDeltaOut[n] = 0.0;
+                }
 
                 if constexpr (WriteTaps) {
                     const float pTap = static_cast<float>(y * tapScale);
@@ -307,6 +335,7 @@ void TubeHarmonicEngine::processChannelBlock(ChannelState& ch,
             s.autoGain += smoothCoeff_ * (targetSmoothed.autoGain - s.autoGain);
             s.eqWarmth += smoothCoeff_ * (targetSmoothed.eqWarmth - s.eqWarmth);
             s.antiImdBlend += smoothCoeff_ * (targetSmoothed.antiImdBlend - s.antiImdBlend);
+            s.stage += smoothCoeff_ * (targetSmoothed.stage - s.stage);
 
             if (prevRawOnly && s.antiImdBlend > 1.0e-5) {
                 dom.resetCrossovers();
@@ -316,6 +345,14 @@ void TubeHarmonicEngine::processChannelBlock(ChannelState& ch,
                 updateChannelEqFilters(ch, s.eqWarmth);
             }
         }
+
+        // Subtle matched-pair L/R tube tolerance when Stereo Stage > 0 (zero effect when stage == 0 or mono)
+        const double evenTol = 1.0 + lrSign * 0.10 * s.stage;
+        const double oddTol  = 1.0 - lrSign * 0.08 * s.stage;
+        const double k2Eff = s.k2 * evenTol;
+        const double k3Eff = s.k3 * oddTol;
+        const double k4Eff = s.k4 * evenTol;
+        const double k5Eff = s.k5 * oddTol;
 
         double x = static_cast<double>(channelSamples[n]);
         if (!std::isfinite(x)) {
@@ -357,8 +394,8 @@ void TubeHarmonicEngine::processChannelBlock(ChannelState& ch,
 
         const bool needAntiImd = (s.antiImdBlend > 1.0e-5);
         const bool needRaw = (s.antiImdBlend < 1.0 - 1.0e-5);
-        const bool hasH2 = (s.k2 > 1.0e-7);
-        const bool hasH4 = (s.k4 > 1.0e-7);
+        const bool hasH2 = (k2Eff > 1.0e-7);
+        const bool hasH4 = (k4Eff > 1.0e-7);
 
         std::array<double, OsFactor> xLow{};
         std::array<double, OsFactor> xLowMid{};
@@ -399,6 +436,7 @@ void TubeHarmonicEngine::processChannelBlock(ChannelState& ch,
         }
 
         double pAvg = 0.0, h2Avg = 0.0, h3Avg = 0.0, h4Avg = 0.0, h5Avg = 0.0;
+        double harmAvg = 0.0;
         const double primaryScale = 1.0 - s.mix + s.mix * s.autoGain;
         const double harmScale = s.mix * s.autoGain;
 
@@ -411,25 +449,25 @@ void TubeHarmonicEngine::processChannelBlock(ChannelState& ch,
                 double l2, l3, l4, l5;
                 double lm2, lm3, lm4, lm5;
                 double hm2, hm3, hm4, hm5;
-                evaluateChebyshev(xLow[idx],     invRLow,     scaleLow,     s.k2, s.k3, s.k4, s.k5, l2,  l3,  l4,  l5);
-                evaluateChebyshev(xLowMid[idx],  invRLowMid,  scaleLowMid,  s.k2, s.k3, s.k4, s.k5, lm2, lm3, lm4, lm5);
-                evaluateChebyshev(xHighMid[idx], invRHighMid, scaleHighMid, s.k2, s.k3, s.k4, s.k5, hm2, hm3, hm4, hm5);
+                evaluateChebyshev(xLow[idx],     invRLow,     scaleLow,     k2Eff, k3Eff, k4Eff, k5Eff, l2,  l3,  l4,  l5);
+                evaluateChebyshev(xLowMid[idx],  invRLowMid,  scaleLowMid,  k2Eff, k3Eff, k4Eff, k5Eff, lm2, lm3, lm4, lm5);
+                evaluateChebyshev(xHighMid[idx], invRHighMid, scaleHighMid, k2Eff, k3Eff, k4Eff, k5Eff, hm2, hm3, hm4, hm5);
                 raw2 = l2 + lm2 + hm2;
                 raw3 = l3 + lm3 + hm3;
                 raw4 = l4 + lm4 + hm4;
                 raw5 = l5 + lm5 + hm5;
             } else if (needRaw && !needAntiImd) {
-                evaluateChebyshev(si, invRFullBand, scaleFull, s.k2, s.k3, s.k4, s.k5, raw2, raw3, raw4, raw5);
+                evaluateChebyshev(si, invRFullBand, scaleFull, k2Eff, k3Eff, k4Eff, k5Eff, raw2, raw3, raw4, raw5);
             } else {
                 // Click-free ~15 ms crossfade when toggling Anti-IMD A/B
                 double l2, l3, l4, l5;
                 double lm2, lm3, lm4, lm5;
                 double hm2, hm3, hm4, hm5;
                 double f2, f3, f4, f5;
-                evaluateChebyshev(xLow[idx],     invRLow,     scaleLow,     s.k2, s.k3, s.k4, s.k5, l2,  l3,  l4,  l5);
-                evaluateChebyshev(xLowMid[idx],  invRLowMid,  scaleLowMid,  s.k2, s.k3, s.k4, s.k5, lm2, lm3, lm4, lm5);
-                evaluateChebyshev(xHighMid[idx], invRHighMid, scaleHighMid, s.k2, s.k3, s.k4, s.k5, hm2, hm3, hm4, hm5);
-                evaluateChebyshev(si,            invRFullBand, scaleFull,   s.k2, s.k3, s.k4, s.k5, f2,  f3,  f4,  f5);
+                evaluateChebyshev(xLow[idx],     invRLow,     scaleLow,     k2Eff, k3Eff, k4Eff, k5Eff, l2,  l3,  l4,  l5);
+                evaluateChebyshev(xLowMid[idx],  invRLowMid,  scaleLowMid,  k2Eff, k3Eff, k4Eff, k5Eff, lm2, lm3, lm4, lm5);
+                evaluateChebyshev(xHighMid[idx], invRHighMid, scaleHighMid, k2Eff, k3Eff, k4Eff, k5Eff, hm2, hm3, hm4, hm5);
+                evaluateChebyshev(si,            invRFullBand, scaleFull,   k2Eff, k3Eff, k4Eff, k5Eff, f2,  f3,  f4,  f5);
                 const double w = s.antiImdBlend;
                 const double iw = 1.0 - w;
                 raw2 = iw * f2 + w * (l2 + lm2 + hm2);
@@ -482,6 +520,10 @@ void TubeHarmonicEngine::processChannelBlock(ChannelState& ch,
             const double wet = softPlateCeiling((si + harmDelta) * s.autoGain);
             buf[idx] = si + s.mix * (wet - si);
 
+            if (harmDeltaOut != nullptr) {
+                harmAvg += harmDelta * harmScale;
+            }
+
             if constexpr (WriteTaps) {
                 pAvg  += si * primaryScale;
                 h2Avg += d2 * harmScale;
@@ -509,6 +551,10 @@ void TubeHarmonicEngine::processChannelBlock(ChannelState& ch,
             y = 0.0;
         }
         channelSamples[n] = static_cast<float>(y);
+
+        if (harmDeltaOut != nullptr) {
+            harmDeltaOut[n] = harmAvg * invOs * s.outGain;
+        }
 
         if constexpr (WriteTaps) {
             const double tapScale = invChannels * invOs * s.outGain;
@@ -565,6 +611,7 @@ void TubeHarmonicEngine::process(float* const* channelData,
                           ? static_cast<double>(targetParams_.warmth) * target.mix
                           : 0.0;
     target.antiImdBlend = targetParams_.antiImdEnabled ? 1.0 : 0.0;
+    target.stage = targetParams_.bypassed ? 0.0 : static_cast<double>(targetParams_.stage);
 
     if (firstBlock_) {
         smoothed_ = target;
@@ -581,7 +628,8 @@ void TubeHarmonicEngine::process(float* const* channelData,
         std::abs(target.outGain - smoothed_.outGain) < kEps &&
         std::abs(target.autoGain - smoothed_.autoGain) < kEps &&
         std::abs(target.eqWarmth - smoothed_.eqWarmth) < kEps &&
-        std::abs(target.antiImdBlend - smoothed_.antiImdBlend) < kEps;
+        std::abs(target.antiImdBlend - smoothed_.antiImdBlend) < kEps &&
+        std::abs(target.stage - smoothed_.stage) < kEps;
 
     if (isSteady) {
         smoothed_ = target;
@@ -592,38 +640,103 @@ void TubeHarmonicEngine::process(float* const* channelData,
                             && taps->h3 != nullptr && taps->h4 != nullptr && taps->h5 != nullptr);
     const double invChannels = 1.0 / static_cast<double>(activeChannels);
 
-    const SmoothedValues blockStart = smoothed_;
-    SmoothedValues blockEnd = smoothed_;
+    const bool useStage = (activeChannels >= 2)
+                          && (smoothed_.stage > 1.0e-5 || target.stage > 1.0e-5)
+                          && (smoothed_.mix > 1.0e-6 || target.mix > 1.0e-6)
+                          && !harmScratch_[0].empty() && !harmScratch_[1].empty();
 
-    auto dispatchChannel = [&](int chIdx) {
-        auto& ch = channels_[static_cast<std::size_t>(chIdx)];
-        const bool isFirst = (chIdx == 0);
-        if (effOs == 4) {
-            if (writeTaps) {
-                processChannelBlock<4, true>(ch, channelData[chIdx], numSamples, blockStart, target, isSteady, taps, isFirst, invChannels, blockEnd);
+    const int maxChunk = useStage
+                             ? static_cast<int>(std::min(harmScratch_[0].size(), harmScratch_[1].size()))
+                             : numSamples;
+
+    for (int offset = 0; offset < numSamples; offset += maxChunk) {
+        const int chunkLen = std::min(maxChunk, numSamples - offset);
+        const SmoothedValues chunkStart = smoothed_;
+        SmoothedValues chunkEnd = smoothed_;
+
+        HarmonicTapBuffers chunkTaps{};
+        if (writeTaps) {
+            chunkTaps.primary = taps->primary + offset;
+            chunkTaps.h2      = taps->h2 + offset;
+            chunkTaps.h3      = taps->h3 + offset;
+            chunkTaps.h4      = taps->h4 + offset;
+            chunkTaps.h5      = taps->h5 + offset;
+        }
+
+        auto dispatchChannel = [&](int chIdx) {
+            auto& ch = channels_[static_cast<std::size_t>(chIdx)];
+            double* harmOut = (useStage && chIdx < 2) ? harmScratch_[static_cast<std::size_t>(chIdx)].data() : nullptr;
+            float* samplesPtr = channelData[chIdx] + offset;
+            const HarmonicTapBuffers* tapPtr = writeTaps ? &chunkTaps : nullptr;
+
+            if (effOs == 4) {
+                if (writeTaps) {
+                    processChannelBlock<4, true>(ch, samplesPtr, chunkLen, chunkStart, target, isSteady, tapPtr, chIdx, activeChannels, invChannels, harmOut, chunkEnd);
+                } else {
+                    processChannelBlock<4, false>(ch, samplesPtr, chunkLen, chunkStart, target, isSteady, nullptr, chIdx, activeChannels, invChannels, harmOut, chunkEnd);
+                }
+            } else if (effOs == 2) {
+                if (writeTaps) {
+                    processChannelBlock<2, true>(ch, samplesPtr, chunkLen, chunkStart, target, isSteady, tapPtr, chIdx, activeChannels, invChannels, harmOut, chunkEnd);
+                } else {
+                    processChannelBlock<2, false>(ch, samplesPtr, chunkLen, chunkStart, target, isSteady, nullptr, chIdx, activeChannels, invChannels, harmOut, chunkEnd);
+                }
             } else {
-                processChannelBlock<4, false>(ch, channelData[chIdx], numSamples, blockStart, target, isSteady, nullptr, isFirst, invChannels, blockEnd);
+                if (writeTaps) {
+                    processChannelBlock<1, true>(ch, samplesPtr, chunkLen, chunkStart, target, isSteady, tapPtr, chIdx, activeChannels, invChannels, harmOut, chunkEnd);
+                } else {
+                    processChannelBlock<1, false>(ch, samplesPtr, chunkLen, chunkStart, target, isSteady, nullptr, chIdx, activeChannels, invChannels, harmOut, chunkEnd);
+                }
             }
-        } else if (effOs == 2) {
-            if (writeTaps) {
-                processChannelBlock<2, true>(ch, channelData[chIdx], numSamples, blockStart, target, isSteady, taps, isFirst, invChannels, blockEnd);
-            } else {
-                processChannelBlock<2, false>(ch, channelData[chIdx], numSamples, blockStart, target, isSteady, nullptr, isFirst, invChannels, blockEnd);
-            }
-        } else {
-            if (writeTaps) {
-                processChannelBlock<1, true>(ch, channelData[chIdx], numSamples, blockStart, target, isSteady, taps, isFirst, invChannels, blockEnd);
-            } else {
-                processChannelBlock<1, false>(ch, channelData[chIdx], numSamples, blockStart, target, isSteady, nullptr, isFirst, invChannels, blockEnd);
+        };
+
+        for (int chIdx = 0; chIdx < activeChannels; ++chIdx) {
+            dispatchChannel(chIdx);
+        }
+
+        // 1x Stereo Tube Stage post-pass (strictly harmonic-only, zero dry-signal modification, 100% mono-compatible)
+        if (useStage) {
+            float* ch0 = channelData[0] + offset;
+            float* ch1 = channelData[1] + offset;
+            const double* hBuf0 = harmScratch_[0].data();
+            const double* hBuf1 = harmScratch_[1].data();
+            double st = chunkStart.stage;
+
+            for (int n = 0; n < chunkLen; ++n) {
+                if (!isSteady) {
+                    st += smoothCoeff_ * (target.stage - st);
+                }
+                const double hL = hBuf0[n];
+                const double hR = hBuf1[n];
+                const double hMid  = 0.5 * (hL + hR);
+                const double hSide = 0.5 * (hL - hR);
+
+                // Align 1x Side harmonic stream with oversampler downsample group delay
+                double hSideAligned = hSide;
+                if (effOs == 4) {
+                    hSideAligned = stageSideDelay2_;
+                    stageSideDelay2_ = stageSideDelay1_;
+                    stageSideDelay1_ = hSide;
+                } else if (effOs == 2) {
+                    hSideAligned = stageSideDelay1_;
+                    stageSideDelay1_ = hSide;
+                }
+
+                // Keep sub-bass (<120 Hz) tight & mono; add silky Side harmonic bloom + quadrature all-pass halo
+                const double hSideClean = stageSideHp_.processSample(hSideAligned);
+                const double hMidAir    = stageMidHp_.processSample(hMid);
+                const double halo       = stageAllpass_.processSample(hMidAir);
+
+                const double sideDelta = st * (1.15 * hSideClean + 0.42 * halo);
+                if (std::abs(sideDelta) > 1.0e-20) {
+                    ch0[n] = static_cast<float>(softPlateCeiling(static_cast<double>(ch0[n]) + sideDelta));
+                    ch1[n] = static_cast<float>(softPlateCeiling(static_cast<double>(ch1[n]) - sideDelta));
+                }
             }
         }
-    };
 
-    for (int chIdx = 0; chIdx < activeChannels; ++chIdx) {
-        dispatchChannel(chIdx);
+        smoothed_ = chunkEnd;
     }
-
-    smoothed_ = blockEnd;
 }
 
 void TubeHarmonicEngine::processMono(float* samples, int numSamples) noexcept {
@@ -710,37 +823,37 @@ const std::vector<TubePreset>& TubeHarmonicEngine::getFactoryPresets() {
         {
             "300B - Single-Ended Triode",
             "Single-ended triode stage: silky 2nd-harmonic warmth (~4.4% THD)",
-            TubeParameters{ 0.38f, 0.85f, 0.06f, 0.05f, 0.00f, 1.0f, 0.0f, 0.35f, true, true, true, false, true }
+            TubeParameters{ 0.38f, 0.85f, 0.06f, 0.05f, 0.00f, 1.0f, 0.0f, 0.35f, true, true, true, false, true, 0.35f }
         },
         {
             "EL34 - Single-Ended Pentode",
             "Single-ended pentode stage: balanced 2nd & 3rd presence (~5.2% THD)",
-            TubeParameters{ 0.44f, 0.45f, 0.70f, 0.15f, 0.10f, 1.0f, 0.0f, 0.30f, true, true, true, false, true }
+            TubeParameters{ 0.44f, 0.45f, 0.70f, 0.15f, 0.10f, 1.0f, 0.0f, 0.30f, true, true, true, false, true, 0.35f }
         },
         {
             "KT88 - Push-Pull Tetrode",
             "Push-pull beam tetrode stage: tight odd harmonics (~4.3% THD)",
-            TubeParameters{ 0.42f, 0.08f, 0.80f, 0.04f, 0.20f, 1.0f, 0.0f, 0.25f, true, true, true, false, true }
+            TubeParameters{ 0.42f, 0.08f, 0.80f, 0.04f, 0.20f, 1.0f, 0.0f, 0.25f, true, true, true, false, true, 0.30f }
         },
         {
             "12AX7 - Dual-Triode Preamp",
             "Dual-triode preamp stage: clean audiophile glow (~2.3% THD)",
-            TubeParameters{ 0.30f, 0.70f, 0.18f, 0.05f, 0.00f, 1.0f, 0.0f, 0.25f, true, true, true, false, true }
+            TubeParameters{ 0.30f, 0.70f, 0.18f, 0.05f, 0.00f, 1.0f, 0.0f, 0.25f, true, true, true, false, true, 0.35f }
         },
         {
             "2A3 - Direct-Heated Triode",
             "Direct-heated triode stage: isolated 2nd-order even harmonic (~6.7% THD)",
-            TubeParameters{ 0.43f, 1.00f, 0.00f, 0.00f, 0.00f, 1.0f, 0.0f, 0.00f, false, true, true, false, true }
+            TubeParameters{ 0.43f, 1.00f, 0.00f, 0.00f, 0.00f, 1.0f, 0.0f, 0.00f, false, true, true, false, true, 0.00f }
         },
         {
             "6L6GC - Push-Pull Beam Tetrode",
             "Push-pull beam tetrode stage: isolated 3rd-order odd harmonic (~5.3% THD)",
-            TubeParameters{ 0.42f, 0.00f, 1.00f, 0.00f, 0.00f, 1.0f, 0.0f, 0.00f, false, true, true, false, true }
+            TubeParameters{ 0.42f, 0.00f, 1.00f, 0.00f, 0.00f, 1.0f, 0.0f, 0.00f, false, true, true, false, true, 0.00f }
         },
         {
             "6SN7GT - Dual-Triode Line Stage",
             "Dual-triode line stage: ultra-subtle studio cohesion (~0.9% THD)",
-            TubeParameters{ 0.24f, 0.40f, 0.35f, 0.05f, 0.05f, 0.90f, 0.0f, 0.15f, true, true, true, false, true }
+            TubeParameters{ 0.24f, 0.40f, 0.35f, 0.05f, 0.05f, 0.90f, 0.0f, 0.15f, true, true, true, false, true, 0.40f }
         }
     };
     return presets;
