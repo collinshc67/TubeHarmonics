@@ -30,7 +30,7 @@ jobs:
             -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
             -DTUBEHARMONICS_COPY_PLUGIN=ON
 
-      - name: Build AU, VST3, Standalone & Tests
+      - name: Build AU, VST3 & Tests
         run: cmake --build build-macos --config Release -j $(sysctl -n hw.ncpu)
 
       - name: Run DSP Verification Tests
@@ -68,7 +68,7 @@ jobs:
           path: TubeHarmonics-macOS-Universal.zip
 
   build-windows:
-    name: Windows x64 (VST3 + Standalone)
+    name: Windows x64 (VST3)
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -78,7 +78,7 @@ jobs:
         run: |
           cmake -B build-windows -A x64 -DTUBEHARMONICS_COPY_PLUGIN=OFF
 
-      - name: Build VST3, Standalone & Tests
+      - name: Build VST3 & Tests
         run: cmake --build build-windows --config Release --parallel
 
       - name: Run DSP Verification Tests
@@ -90,7 +90,6 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item "LICENSE" "dist/"
           Copy-Item -Recurse "build-windows/TubeHarmonics_artefacts/Release/VST3/TubeHarmonics.vst3" "dist/"
-          Copy-Item "build-windows/TubeHarmonics_artefacts/Release/Standalone/TubeHarmonics.exe" "dist/"
           Compress-Archive -Path "dist/*" -DestinationPath "TubeHarmonics-Windows-x64.zip" -Force
 
       - name: Upload Windows Plugin Artifact
@@ -100,7 +99,7 @@ jobs:
           path: TubeHarmonics-Windows-x64.zip
 
   build-linux:
-    name: Linux x86_64 (VST3 + LV2 + Standalone)
+    name: Linux x86_64 (VST3 + LV2)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -128,7 +127,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DTUBEHARMONICS_COPY_PLUGIN=OFF
 
-      - name: Build VST3, LV2, Standalone & Tests
+      - name: Build VST3, LV2 & Tests
         run: cmake --build build-linux -j $(nproc)
 
       - name: Run DSP Verification Tests
@@ -140,8 +139,7 @@ jobs:
           cp LICENSE dist/
           cp -R build-linux/TubeHarmonics_artefacts/Release/VST3/TubeHarmonics.vst3 dist/
           cp -R build-linux/TubeHarmonics_artefacts/Release/LV2/TubeHarmonics.lv2 dist/
-          cp build-linux/TubeHarmonics_artefacts/Release/Standalone/TubeHarmonics dist/
-          tar -czf TubeHarmonics-Linux-x86_64.tar.gz -C dist TubeHarmonics.vst3 TubeHarmonics.lv2 TubeHarmonics LICENSE
+          tar -czf TubeHarmonics-Linux-x86_64.tar.gz -C dist TubeHarmonics.vst3 TubeHarmonics.lv2 LICENSE
 
       - name: Upload Linux Plugin Artifact
         uses: actions/upload-artifact@v4

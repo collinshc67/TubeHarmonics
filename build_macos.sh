@@ -24,7 +24,7 @@ cmake -B "${BUILD_DIR}" \
     -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
     -DTUBEHARMONICS_COPY_PLUGIN=ON
 
-echo "==> Building AU, VST3, Standalone, and DSP tests..."
+echo "==> Building AU, VST3, and DSP tests..."
 cmake --build "${BUILD_DIR}" --config Release -j"$(sysctl -n hw.ncpu)"
 
 echo "==> Running DSP & FFT spectral verification tests..."

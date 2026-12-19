@@ -1,6 +1,6 @@
 # TubeHarmonics — Vacuum Tube Amplifier Emulator Plugin
 
-**TubeHarmonics** by **Lokalia Audio** is a cross-platform audio plugin (**AU**, **VST3**, **LV2**, and **Standalone**) for **macOS**, **Windows**, and **Linux**. It emulates the harmonic character and tonal warmth of vacuum-tube amplifiers with independent control over **2nd, 3rd, 4th, and 5th harmonic distortion** — designed for system-wide listening (**SoundSource**, **eqMac Pro**, **EasyEffects**, **Carla/Element**) as well as DAWs.
+**TubeHarmonics** by **Lokalia Audio** is a cross-platform audio plugin (**AU**, **VST3**, and **LV2**) for **macOS**, **Windows**, and **Linux**. It emulates the harmonic character and tonal warmth of vacuum-tube amplifiers with independent control over **2nd, 3rd, 4th, and 5th harmonic distortion** — designed for system-wide listening (**SoundSource**, **eqMac Pro**, **EasyEffects**, **Carla/Element**) as well as DAWs.
 
 ---
 
@@ -30,8 +30,8 @@
 Every push builds native packages automatically via GitHub Actions (`.github/workflows/build.yml`):
 
 - **macOS (Apple Silicon + Intel Universal):** `TubeHarmonics-macOS-Universal.zip` — `TubeHarmonics.component` (AU) + `TubeHarmonics.vst3`
-- **Windows (x64):** `TubeHarmonics-Windows-x64.zip` — `TubeHarmonics.vst3` + `TubeHarmonics.exe` (Standalone)
-- **Linux (x86_64):** `TubeHarmonics-Linux-x86_64.tar.gz` — `TubeHarmonics.vst3` + `TubeHarmonics.lv2` + `TubeHarmonics` (Standalone)
+- **Windows (x64):** `TubeHarmonics-Windows-x64.zip` — `TubeHarmonics.vst3`
+- **Linux (x86_64):** `TubeHarmonics-Linux-x86_64.tar.gz` — `TubeHarmonics.vst3` + `TubeHarmonics.lv2`
 
 ---
 
@@ -46,12 +46,12 @@ Every push builds native packages automatically via GitHub Actions (`.github/wor
    ```
 3. Restart **SoundSource** or **eqMac Pro** and load **Lokalia Audio → TubeHarmonics**.
 
-### Windows (DAWs, OBS, Carla, Element, Cantabile)
+### Windows (DAWs, Foobar2000, OBS, Voicemeeter + Cantabile/Carla/Element)
 1. Copy the `TubeHarmonics.vst3` folder to:
    ```text
    C:\Program Files\Common Files\VST3\
    ```
-2. Rescan plugins in your DAW or host (or run `TubeHarmonics.exe` directly as a standalone app).
+2. Rescan plugins in your DAW or VST3 host and load **Lokalia Audio → TubeHarmonics**.
 
 ### Linux (EasyEffects, Carla, Ardour, Reaper, Bitwig)
 1. Extract `TubeHarmonics-Linux-x86_64.tar.gz` and copy the formats you need:
@@ -67,15 +67,15 @@ Every push builds native packages automatically via GitHub Actions (`.github/wor
 ## Building from Source
 
 ```bash
-# macOS Universal (AU + VST3 + Standalone + auval check)
+# macOS Universal (AU + VST3 + auval check)
 ./build_macos.sh
 
-# Windows (x64 VST3 + Standalone)
+# Windows (x64 VST3)
 cmake -B build-windows -A x64 -DTUBEHARMONICS_COPY_PLUGIN=OFF
 cmake --build build-windows --config Release --parallel
 ctest --test-dir build-windows -C Release --output-on-failure
 
-# Linux (x86_64 VST3 + LV2 + Standalone)
+# Linux (x86_64 VST3 + LV2)
 cmake -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DTUBEHARMONICS_COPY_PLUGIN=OFF
 cmake --build build-linux -j $(nproc)
 ctest --test-dir build-linux --output-on-failure

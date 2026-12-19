@@ -49,7 +49,7 @@ if(TUBEHARMONICS_BUILD_TESTS)
 endif()
 
 # ------------------------------------------------------------------------------
-# JUCE 8 Audio Plugin (AU + VST3 + Standalone on macOS; VST3 + Standalone elsewhere)
+# JUCE 8 Audio Plugin (AU + VST3 on macOS; VST3 + LV2 on Linux; VST3 on Windows)
 # ------------------------------------------------------------------------------
 if(TUBEHARMONICS_JUCE_DIR AND EXISTS "${TUBEHARMONICS_JUCE_DIR}/CMakeLists.txt")
     message(STATUS "Using local JUCE from: ${TUBEHARMONICS_JUCE_DIR}")
@@ -67,11 +67,11 @@ else()
 endif()
 
 if(APPLE)
-    set(TUBEHARMONICS_FORMATS AU VST3 Standalone)
+    set(TUBEHARMONICS_FORMATS AU VST3)
 elseif(UNIX)
-    set(TUBEHARMONICS_FORMATS VST3 LV2 Standalone)
+    set(TUBEHARMONICS_FORMATS VST3 LV2)
 else()
-    set(TUBEHARMONICS_FORMATS VST3 Standalone)
+    set(TUBEHARMONICS_FORMATS VST3)
 endif()
 
 juce_add_plugin(TubeHarmonics
